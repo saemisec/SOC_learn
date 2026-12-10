@@ -629,7 +629,7 @@ tasklist /svc /fi "imagename eq svchost.exe"
 خروجی برای هر PID فهرست serviceها را می‌دهد.
 اگر یک svchost در این فهرست هیچ serviceی نداشته باشد (ستون Services برابر N/A)، باید دلیلش را پیدا کنید.
 
-اسکریپت `scripts/BASE-01-Get-SvchostTriage.ps1` همین بررسی‌ها را به‌علاوهٔ signature، OriginalFilename و hash یک‌جا انجام می‌دهد.
+اسکریپت `BASE-01/BASE-01-Get-SvchostTriage.ps1` همین بررسی‌ها را به‌علاوهٔ signature، OriginalFilename و hash یک‌جا انجام می‌دهد.
 در سناریوی بخش 4 از آن استفاده می‌کنیم.
 
 ### 3.3 مرحله 2 : روشن کردن advanced audit policy و command-line logging
@@ -699,7 +699,7 @@ reg query "HKLM\SYSTEM\CurrentControlSet\Control\Lsa" /v SCENoApplyLegacyAuditPo
 
 **ج) جایگزین برای ماشین تنها (خارج از دامین)**
 
-اسکریپت `scripts/BASE-01-Set-AuditPolicy.ps1` همین تنظیمات را با auditpol و registry روی یک ماشین انجام می‌دهد، قبلش از policy فعلی backup می‌گیرد و در پایان نتیجه را چاپ می‌کند.
+اسکریپت `BASE-01/BASE-01-Set-AuditPolicy.ps1` همین تنظیمات را با auditpol و registry روی یک ماشین انجام می‌دهد، قبلش از policy فعلی backup می‌گیرد و در پایان نتیجه را چاپ می‌کند.
 
 ```powershell
 # WS01 (or any standalone test host), elevated PowerShell
@@ -754,7 +754,7 @@ Get-AuthenticodeSignature .\Sysmon64.exe | Format-List Status, SignerCertificate
 - ‏**-s** : چاپ schema نسخهٔ نصب‌شده.
 - ‏**-u** : حذف Sysmon.
 
-اسکریپت `scripts/BASE-01-Install-Sysmon.ps1` همین کار را با چک‌های بیشتر انجام می‌دهد: signature فایل، تشخیص نصب قبلی (و انتخاب -i یا -c)، هشدار اگر Sysmon داخلی ویندوز فعال است، و تأیید نهایی.
+اسکریپت `BASE-01/BASE-01-Install-Sysmon.ps1` همین کار را با چک‌های بیشتر انجام می‌دهد: signature فایل، تشخیص نصب قبلی (و انتخاب -i یا -c)، هشدار اگر Sysmon داخلی ویندوز فعال است، و تأیید نهایی.
 
 ```powershell
 # WS01, elevated PowerShell
@@ -797,7 +797,7 @@ Get-WinEvent -LogName 'Microsoft-Windows-Sysmon/Operational' -MaxEvents 5 |
 
 **الف) config مرکزی روی Wazuh manager**
 
-فایل `configs/BASE-01-wazuh-agent-windows-channels.xml` بلوک `<agent_config>` لازم را دارد: Sysmon، PowerShell/Operational، TaskScheduler/Operational و WMI-Activity/Operational.
+فایل `BASE-01/BASE-01-wazuh-agent-windows-channels.xml` بلوک `<agent_config>` لازم را دارد: Sysmon، PowerShell/Operational، TaskScheduler/Operational و WMI-Activity/Operational.
 آن را داخل agent.conf گروه agentهای ویندوزی قرار دهید.
 اگر گروه جدایی ندارید، از گروه default استفاده کنید.
 
@@ -820,7 +820,7 @@ Select-String -Path 'C:\Program Files (x86)\ossec-agent\ossec.log' -Pattern 'Ana
 
 **ب) ruleهای این فصل**
 
-فایل `rules/wazuh/BASE-01-wazuh-rules.xml` را با scp به manager کپی کنید.
+فایل `BASE-01/BASE-01-wazuh-rules.xml` را با scp به manager کپی کنید.
 توضیح ترتیب parentها (61618 و 61619) در کامنت بالای همان فایل آمده.
 
 ```bash
@@ -1058,7 +1058,7 @@ Get-WinEvent -LogName 'Microsoft-Windows-Sysmon/Operational' -FilterXPath '*[Sys
 
 ‏`-notin` در PowerShell به حروف بزرگ و کوچک حساس نیست، پس `C:\Windows\system32\svchost.exe` هم مجاز شمرده می‌شود.
 
-برای دیدن 4688 و Sysmon 1 کنار هم، اسکریپت `scripts/BASE-01-Get-ProcessCreation.ps1` هر دو را می‌خواند، PIDهای hex را به decimal تبدیل می‌کند و یک خروجی یکسان می‌دهد:
+برای دیدن 4688 و Sysmon 1 کنار هم، اسکریپت `BASE-01/BASE-01-Get-ProcessCreation.ps1` هر دو را می‌خواند، PIDهای hex را به decimal تبدیل می‌کند و یک خروجی یکسان می‌دهد:
 
 ```powershell
 # WS01, elevated PowerShell
@@ -1103,7 +1103,7 @@ rule.id:61618
 
 **با Sigma**
 
-فایل `rules/sigma/BASE-01-sigma-rules.yml` همین منطق را به‌صورت Sigma دارد.
+فایل `BASE-01/BASE-01-sigma-rules.yml` همین منطق را به‌صورت Sigma دارد.
 برای تبدیل به query یک SIEM دیگر از sigma-cli استفاده کنید.
 تبدیل برای Wazuh را در فصل‌های detection engineering کار می‌کنیم.
 
@@ -1537,13 +1537,13 @@ Sysmon 3   UtcTime: 2026-12-09 10:14:13.071  ProcessId: 4412  Image: C:\Windows\
 
 این بخش ایده‌هایی است که هنگام نوشتن فصل به ذهن رسید و همه پیاده شده‌اند.
 
-- **افزوده 1، اسکریپت triage زنده** : `scripts/BASE-01-Get-SvchostTriage.ps1` برای هر svchost مسیر، parent (با چک PID reuse)، user، command line، signature، OriginalFilename و hash را جمع می‌کند و یک Verdict ساده می‌دهد.
+- **افزوده 1، اسکریپت triage زنده** : `BASE-01/BASE-01-Get-SvchostTriage.ps1` برای هر svchost مسیر، parent (با چک PID reuse)، user، command line، signature، OriginalFilename و hash را جمع می‌کند و یک Verdict ساده می‌دهد.
   خروجی CSV برای پیوست ticket دارد.
-- **افزوده 2، خواندن هم‌زمان 4688 و Sysmon 1** : `scripts/BASE-01-Get-ProcessCreation.ps1` هر دو منبع را به یک شکل درمی‌آورد و PIDهای hex را تبدیل می‌کند.
+- **افزوده 2، خواندن هم‌زمان 4688 و Sysmon 1** : `BASE-01/BASE-01-Get-ProcessCreation.ps1` هر دو منبع را به یک شکل درمی‌آورد و PIDهای hex را تبدیل می‌کند.
   اگر یکی از منابع event نداشته باشد، شکاف telemetry فوراً دیده می‌شود.
 - **افزوده 3، تست مثبت و منفی ruleها** : در بخش 3.5 یک روش تست با alerts.json و یک تست منفی با restart کردن W32Time اضافه شد.
   هر rule باید هم روی شبیه‌سازی alert بدهد و هم روی svchost سالم ساکت بماند.
-- **افزوده 4، detection روی 7045 و 4698** : در `rules/sigma/BASE-01-sigma-rules.yml` دو rule اضافه شد که svchost جعلی را در لحظهٔ نصب service و ساخت task می‌گیرند، نه فقط در لحظهٔ اجرا.
+- **افزوده 4، detection روی 7045 و 4698** : در `BASE-01/BASE-01-sigma-rules.yml` دو rule اضافه شد که svchost جعلی را در لحظهٔ نصب service و ساخت task می‌گیرند، نه فقط در لحظهٔ اجرا.
 - **افزوده 5، تغییر tacticها در ATT&CK v19** : در بخش 2.11 توضیح داده شد که Defense Evasion به Stealth و Defense Impairment تقسیم شده و IDهای قدیمی مثل T1562.002 و T1070.001 در منابع قدیمی دیده می‌شوند.
   در همهٔ فصل‌ها از v20.1 استفاده می‌کنیم.
 - **افزوده 6، Sysmon داخلی ویندوز** : در بخش 2.13 و 3.4 گفته شد که Windows 11 و Server 2025 یک Sysmon داخلی دارند که با standalone هم‌زمان کار نمی‌کند، و اسکریپت نصب آن را چک می‌کند.
@@ -1618,7 +1618,7 @@ detection:
 ```
 
 می‌توانید فیلتر Defender را هم اضافه کنید، چون SigmaHQ در rule مربوط به svchost بدون آرگومان، MsMpEng.exe را به‌عنوان parent مجاز استثنا کرده.
-‏rule کامل در `rules/sigma/BASE-01-sigma-rules.yml` است.
+‏rule کامل در `BASE-01/BASE-01-sigma-rules.yml` است.
 
 **جواب 10** :
 - **فایل XML** : `C:\Windows\System32\Tasks\<TaskPath>`.

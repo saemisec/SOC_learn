@@ -133,4 +133,4 @@ if ($recent) {
 #    (if event 16 shows another algorithm on your Sysmon version, run Get-FileHash with that algorithm)
 $h = Get-FileHash -Path $ConfigPath -Algorithm SHA256
 Write-Host "SHA256 of config file: $($h.Hash)"
-Write-Host 'Next: add the Sysmon channel to the Wazuh agent (configs/BASE-01-wazuh-agent-windows-channels.xml).'
+Write-Host 'Next: add the Sysmon channel to the Wazuh agent (BASE-01/BASE-01-wazuh-agent-windows-channels.xml).'

@@ -9,7 +9,7 @@
 # ATT&CK version used for tags: v20.1 (Defense Evasion was split into Stealth TA0005 and
 #   Defense Impairment TA0112 in v19; the tactic tag below follows the SigmaHQ "attack.stealth" naming).
 # Convert with sigma-cli, for example:
-#   sigma convert -t <backend> -p <pipeline> rules/sigma/BASE-01-sigma-rules.yml
+#   sigma convert -t <backend> -p <pipeline> BASE-01/BASE-01-sigma-rules.yml
 
 title: BASE-01 Svchost Executed From Non-Standard Path
 id: c3fbf0a5-d481-4c45-8ea2-e44440c79bcb
