@@ -1,0 +1,203 @@
+# BASE-01 : Windows internals for defenders
+# Sigma rules for fake or abnormal svchost.exe.
+# One YAML document per rule, separated by "---".
+#
+# Logsource notes:
+#   category process_creation covers Sysmon event 1 and Security 4688. Backends map the fields
+#   (Image -> NewProcessName, ParentImage -> ParentProcessName for 4688). OriginalFileName exists only in Sysmon.
+#   Sigma string matching is case-insensitive unless the |cased modifier is used.
+# ATT&CK version used for tags: v20.1 (Defense Evasion was split into Stealth TA0005 and
+#   Defense Impairment TA0112 in v19; the tactic tag below follows the SigmaHQ "attack.stealth" naming).
+# Convert with sigma-cli, for example:
+#   sigma convert -t <backend> -p <pipeline> rules/sigma/BASE-01-sigma-rules.yml
+
+title: BASE-01 Svchost Executed From Non-Standard Path
+id: c3fbf0a5-d481-4c45-8ea2-e44440c79bcb
+status: experimental
+description: |
+    Detects a process whose image file is named svchost.exe but does not live in System32 or SysWOW64.
+    The real svchost.exe only runs from C:\Windows\System32 (SysWOW64 exists but is rarely used).
+references:
+    - https://attack.mitre.org/techniques/T1036/005/
+author: SOC_learn BASE-01
+date: 2026-12-10
+tags:
+    - attack.stealth
+    - attack.t1036.005
+logsource:
+    category: process_creation
+    product: windows
+detection:
+    selection:
+        Image|endswith: '\svchost.exe'
+    filter_main_legit_path:
+        Image:
+            - 'C:\Windows\System32\svchost.exe'
+            - 'C:\Windows\SysWOW64\svchost.exe'
+    condition: selection and not 1 of filter_main_*
+falsepositives:
+    - Windows installed on a drive other than C (adapt the filter)
+    - Offline servicing or upgrade folders such as C:\$WINDOWS.~BT\ (rare, review)
+level: high
+---
+title: BASE-01 Svchost With Unexpected Parent
+id: 352a049c-e247-4f43-8170-f2f355e52998
+status: experimental
+description: |
+    Detects the real svchost.exe started by a process other than services.exe.
+    services.exe (the Service Control Manager) starts every svchost instance.
+references:
+    - https://attack.mitre.org/techniques/T1055/
+author: SOC_learn BASE-01
+date: 2026-12-10
+tags:
+    - attack.stealth
+    - attack.privilege-escalation
+    - attack.t1055
+logsource:
+    category: process_creation
+    product: windows
+detection:
+    selection:
+        Image:
+            - 'C:\Windows\System32\svchost.exe'
+            - 'C:\Windows\SysWOW64\svchost.exe'
+    filter_main_services:
+        ParentImage: 'C:\Windows\System32\services.exe'
+    filter_optional_defender:
+        # SigmaHQ excludes Defender as a parent in its own svchost rules; keep only if you see it in your baseline
+        ParentImage|startswith:
+            - 'C:\ProgramData\Microsoft\Windows Defender\Platform\'
+            - 'C:\Program Files\Windows Defender\'
+        ParentImage|endswith: '\MsMpEng.exe'
+    condition: selection and not 1 of filter_main_* and not 1 of filter_optional_*
+falsepositives:
+    - Parent PID reuse in tools that rebuild the parent from PID only (not Sysmon)
+level: high
+---
+title: BASE-01 Svchost Without Service Group Argument
+id: 7a249bde-dea1-4a70-af7d-5f9917129b48
+status: experimental
+description: |
+    Detects svchost.exe whose command line has no "-k" service group.
+    A real svchost started by the SCM always carries "-k <group>". Without it, the process was most
+    likely started by something else, a common pattern for process hollowing.
+references:
+    - https://attack.mitre.org/techniques/T1055/012/
+author: SOC_learn BASE-01
+date: 2026-12-10
+tags:
+    - attack.stealth
+    - attack.privilege-escalation
+    - attack.t1055.012
+logsource:
+    category: process_creation
+    product: windows
+detection:
+    selection_img:
+        Image|endswith: '\svchost.exe'
+    filter_main_has_group:
+        CommandLine|contains: ' -k '
+    condition: selection_img and not 1 of filter_main_*
+falsepositives:
+    - Empty CommandLine in 4688 when the "Include command line in process creation events" policy is off (fix the policy, do not tune the rule)
+level: high
+---
+title: BASE-01 Renamed Svchost Binary
+id: ef814f1d-3214-4e3e-9dc7-17e83cda1be4
+status: experimental
+description: |
+    Detects a copy of svchost.exe running under another file name (OriginalFileName is svchost.exe,
+    Image is not), and any binary named svchost.exe whose OriginalFileName is something else.
+    Requires Sysmon event 1 (OriginalFileName is not in Security 4688).
+references:
+    - https://attack.mitre.org/techniques/T1036/003/
+author: SOC_learn BASE-01
+date: 2026-12-10
+tags:
+    - attack.stealth
+    - attack.t1036.003
+logsource:
+    category: process_creation
+    product: windows
+    service: sysmon
+detection:
+    selection_copy_of_svchost:
+        OriginalFileName: 'svchost.exe'
+    filter_copy_named_svchost:
+        Image|endswith: '\svchost.exe'
+    selection_named_svchost:
+        Image|endswith: '\svchost.exe'
+    filter_named_original:
+        OriginalFileName: 'svchost.exe'
+    condition: (selection_copy_of_svchost and not filter_copy_named_svchost) or (selection_named_svchost and not filter_named_original)
+falsepositives:
+    - Unknown. Check OriginalFileName of svchost.exe on your own build first
+level: high
+---
+title: BASE-01 Service Installed With Svchost Name Outside System32
+id: 2eeaf71f-e04d-4a81-a533-bf42e64352de
+status: experimental
+description: |
+    Detects a new service (System 7045) whose ImagePath points to a file named svchost.exe outside
+    System32 or SysWOW64. Catches the masquerading service at install time, before it runs.
+references:
+    - https://attack.mitre.org/techniques/T1543/003/
+    - https://attack.mitre.org/techniques/T1036/005/
+author: SOC_learn BASE-01
+date: 2026-12-10
+tags:
+    - attack.persistence
+    - attack.privilege-escalation
+    - attack.stealth
+    - attack.t1543.003
+    - attack.t1036.005
+logsource:
+    product: windows
+    service: system
+detection:
+    selection:
+        Provider_Name: 'Service Control Manager'
+        EventID: 7045
+        ImagePath|contains: 'svchost.exe'
+    filter_main_legit:
+        ImagePath|contains:
+            - '\System32\svchost.exe'
+            - '\SysWOW64\svchost.exe'
+    condition: selection and not 1 of filter_main_*
+falsepositives:
+    - Unknown
+level: high
+---
+title: BASE-01 Scheduled Task Runs Svchost From Non-Standard Path
+id: 89bd6b2e-c053-4bd3-8cb5-b67b8a41c85d
+status: experimental
+description: |
+    Detects a scheduled task created (Security 4698) whose XML references svchost.exe outside
+    System32 or SysWOW64. Requires the "Other Object Access Events" audit subcategory.
+references:
+    - https://attack.mitre.org/techniques/T1053/005/
+    - https://attack.mitre.org/techniques/T1036/005/
+author: SOC_learn BASE-01
+date: 2026-12-10
+tags:
+    - attack.execution
+    - attack.persistence
+    - attack.privilege-escalation
+    - attack.t1053.005
+    - attack.t1036.005
+logsource:
+    product: windows
+    service: security
+detection:
+    selection:
+        EventID: 4698
+        TaskContent|contains: 'svchost.exe'
+    filter_main_legit:
+        TaskContent|contains:
+            - '\System32\svchost.exe'
+            - '\SysWOW64\svchost.exe'
+    condition: selection and not 1 of filter_main_*
+falsepositives:
+    - A task that references both the real svchost.exe and a fake one is not caught (accepted gap; very rare)
+level: high

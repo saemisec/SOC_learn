@@ -1,0 +1,126 @@
+<!--
+  BASE-01 : Windows internals for defenders
+  Custom Wazuh rules: fake or abnormal svchost.exe (Sysmon event 1 and Security 4688).
+
+  Install on the Wazuh manager (10.10.10.50):
+    cp BASE-01-wazuh-rules.xml /var/ossec/etc/rules/
+    chown wazuh:wazuh /var/ossec/etc/rules/BASE-01-wazuh-rules.xml && chmod 660 /var/ossec/etc/rules/BASE-01-wazuh-rules.xml
+    /var/ossec/bin/wazuh-analysisd -t && systemctl restart wazuh-manager
+
+  Built against the Wazuh 4.14.11 ruleset (checked Dec 2026):
+    60103  Security channel, AUDIT_SUCCESS (level 0)          0580-win-security_rules.xml
+    61603  Sysmon event 1, group sysmon_event1 (level 0)        0595-win-sysmon_rules.xml
+    61618  Sysmon event 1 with image containing svchost.exe (level 12)
+    61619  child of 61618, parentImage contains \services.exe (level 0)
+
+  Why the parents are 61618 AND 61619:
+    61618 catches every svchost.exe process creation first, so a rule using if_group sysmon_event1
+    never sees svchost events. When the parent is any file named services.exe, 61619 matches and
+    drops the event to level 0, so the children of 61618 are not evaluated. Attaching our rules to
+    both closes that gap. Re-check these IDs after every Wazuh upgrade.
+
+  Rule ID range used by BASE-01: 100100-100129.
+  Rules 100100 and 100101 are LAB ONLY (they alert on every process creation). Remove them in production.
+-->
+
+<group name="local,base01,windows,sysmon,process_anomalies,">
+
+  <!-- svchost.exe running from any path other than System32 / SysWOW64 -->
+  <rule id="100110" level="13">
+    <if_sid>61618, 61619</if_sid>
+    <field name="win.eventdata.image" type="pcre2" negate="yes">(?i)^c:\\windows\\(system32|syswow64)\\svchost\.exe$</field>
+    <description>BASE-01: svchost.exe running from a non-standard path: $(win.eventdata.image) (parent $(win.eventdata.parentImage), user $(win.eventdata.user))</description>
+    <mitre>
+      <id>T1036.005</id>
+    </mitre>
+  </rule>
+
+  <!-- the parent is named services.exe but is not the real one -->
+  <rule id="100112" level="13">
+    <if_sid>61619</if_sid>
+    <field name="win.eventdata.parentImage" type="pcre2" negate="yes">(?i)^c:\\windows\\system32\\services\.exe$</field>
+    <description>BASE-01: svchost.exe started by a fake services.exe: $(win.eventdata.parentImage)</description>
+    <mitre>
+      <id>T1036.005</id>
+    </mitre>
+  </rule>
+
+  <!-- real svchost path but no "-k" argument: classic hollowing pattern -->
+  <rule id="100113" level="10">
+    <if_sid>61618, 61619</if_sid>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)svchost\.exe"?\s*$</field>
+    <description>BASE-01: svchost.exe started without -k (possible process hollowing): parent $(win.eventdata.parentImage), user $(win.eventdata.user)</description>
+    <mitre>
+      <id>T1055.012</id>
+    </mitre>
+  </rule>
+
+  <!-- real svchost path, parent is not services.exe (61619 did not match) -->
+  <rule id="100111" level="10">
+    <if_sid>61618</if_sid>
+    <field name="win.eventdata.image" type="pcre2">(?i)^c:\\windows\\(system32|syswow64)\\svchost\.exe$</field>
+    <description>BASE-01: svchost.exe with unexpected parent $(win.eventdata.parentImage) (user $(win.eventdata.user))</description>
+    <mitre>
+      <id>T1055</id>
+    </mitre>
+  </rule>
+
+  <!-- a renamed copy of svchost.exe: OriginalFileName says svchost.exe, the file name does not -->
+  <rule id="100115" level="12">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.originalFileName" type="pcre2">(?i)^svchost\.exe$</field>
+    <field name="win.eventdata.image" type="pcre2" negate="yes">(?i)\\svchost\.exe$</field>
+    <description>BASE-01: renamed copy of svchost.exe executed as $(win.eventdata.image)</description>
+    <mitre>
+      <id>T1036.003</id>
+    </mitre>
+  </rule>
+
+</group>
+
+<group name="local,base01,windows,windows_security,process_anomalies,">
+
+  <!-- Security 4688: svchost.exe outside System32 / SysWOW64 -->
+  <rule id="100120" level="13">
+    <if_sid>60103</if_sid>
+    <field name="win.system.eventID">^4688$</field>
+    <field name="win.eventdata.newProcessName" type="pcre2">(?i)^(?!c:\\windows\\(system32|syswow64)\\svchost\.exe$).*\\svchost\.exe$</field>
+    <description>BASE-01 (4688): svchost.exe running from a non-standard path: $(win.eventdata.newProcessName) (creator $(win.eventdata.parentProcessName))</description>
+    <mitre>
+      <id>T1036.005</id>
+    </mitre>
+  </rule>
+
+  <!-- Security 4688: real svchost.exe whose creator is not services.exe -->
+  <rule id="100121" level="10">
+    <if_sid>60103</if_sid>
+    <field name="win.system.eventID">^4688$</field>
+    <field name="win.eventdata.newProcessName" type="pcre2">(?i)^c:\\windows\\(system32|syswow64)\\svchost\.exe$</field>
+    <field name="win.eventdata.parentProcessName" type="pcre2" negate="yes">(?i)^c:\\windows\\system32\\services\.exe$</field>
+    <description>BASE-01 (4688): svchost.exe created by unexpected process $(win.eventdata.parentProcessName)</description>
+    <mitre>
+      <id>T1055</id>
+    </mitre>
+  </rule>
+
+</group>
+
+<!-- ===================== LAB ONLY: visibility rules ===================== -->
+<!-- Base rules 61603 and 60103 are level 0, so plain process creations never reach wazuh-alerts-*.
+     These two rules raise them to level 3 so you can read every process creation in Discover.
+     They are evaluated after the specific rules above because they come later in this file.
+     DELETE THIS GROUP OUTSIDE THE LAB: it creates one alert per process. -->
+<group name="local,base01,lab_only,">
+
+  <rule id="100100" level="3">
+    <if_sid>61603</if_sid>
+    <description>BASE-01 LAB: Sysmon process creation $(win.eventdata.image)</description>
+  </rule>
+
+  <rule id="100101" level="3">
+    <if_sid>60103</if_sid>
+    <field name="win.system.eventID">^4688$</field>
+    <description>BASE-01 LAB: Security 4688 process creation $(win.eventdata.newProcessName)</description>
+  </rule>
+
+</group>
