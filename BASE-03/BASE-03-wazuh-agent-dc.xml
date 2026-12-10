@@ -1,0 +1,60 @@
+<!--
+  BASE-03 : Active Directory from the attacker's view
+  Wazuh agent configuration snippet for the DOMAIN CONTROLLER (DC01, 10.10.10.10).
+
+  Where it goes (Wazuh manager 10.10.10.50):
+    Put the DC in its own agent group, e.g. "domain_controllers", then merge this block into
+    /var/ossec/etc/shared/domain_controllers/agent.conf
+  Validate before agents pull it:
+    /var/ossec/bin/verify-agent-conf -f /var/ossec/etc/shared/domain_controllers/agent.conf
+
+  Why a separate DC group:
+    - The default Windows agent ossec.conf applies an XPath filter to the Security channel that drops
+      5145, 5156, 5447, 4656, 4658, 4663, 4660, 4670, 4690, 4703, 4907, 5152, 5157. It does NOT drop
+      4662, 4768, 4769, 4776, 4728, 4756, 5136, so those reach Wazuh with the default config.
+    - 4662 (Directory Service Access) is VERY noisy on a DC once auditing is on. The localfile below
+      re-declares the Security channel with an XPath that keeps the events BASE-03 needs and drops the
+      bulk of 4662 EXCEPT those whose EventData references a replication right. This keeps DCSync
+      detection (rule 100303) while cutting 4662 volume. Test the XPath on your build; XPath support
+      for EventData filtering requires the modern Windows Event Log (Vista+ / all supported Server).
+
+  If you prefer not to filter 4662 at the agent, delete the <query> line and let rule 100303 do the
+  selection at the manager; size the Security log and your SIEM licence for the extra volume.
+-->
+<agent_config>
+
+  <!-- Re-declare the Security channel for the DC: keep AD attack-relevant events, trim generic 4662. -->
+  <localfile>
+    <location>Security</location>
+    <log_format>eventchannel</log_format>
+    <query>Event/System[EventID=4768 or EventID=4769 or EventID=4770 or EventID=4771 or
+      EventID=4776 or EventID=4624 or EventID=4625 or EventID=4672 or
+      EventID=4720 or EventID=4722 or EventID=4738 or EventID=4781 or EventID=4767 or
+      EventID=4741 or EventID=4742 or
+      EventID=4728 or EventID=4729 or EventID=4732 or EventID=4733 or EventID=4756 or EventID=4757 or
+      EventID=4735 or EventID=4737 or
+      EventID=5136 or EventID=5137 or EventID=5141 or
+      EventID=4719 or EventID=4713 or EventID=4716 or EventID=4739 or
+      (EventID=4662 and
+        (EventData[Data[@Name='Properties'] and (
+           Data='%{1131f6ad-9c07-11d1-f79f-00c04fc2dcd2}' or
+           Data='%{1131f6aa-9c07-11d1-f79f-00c04fc2dcd2}')] or
+         *[EventData[contains(Data,'1131f6ad-9c07-11d1-f79f-00c04fc2dcd2')]] or
+         *[EventData[contains(Data,'1131f6aa-9c07-11d1-f79f-00c04fc2dcd2')]]))
+      ]</query>
+  </localfile>
+
+  <!-- PowerShell script-block logging (4104) and the directory-service channel for extra context. -->
+  <localfile>
+    <location>Microsoft-Windows-PowerShell/Operational</location>
+    <log_format>eventchannel</log_format>
+  </localfile>
+
+  <!-- Optional: add Sysmon on the DC for process/network context on the KDC itself. Deploy the same
+       Sysmon config as BASE-01. Keep DC Sysmon output tight; a DC should run almost nothing. -->
+  <localfile>
+    <location>Microsoft-Windows-Sysmon/Operational</location>
+    <log_format>eventchannel</log_format>
+  </localfile>
+
+</agent_config>

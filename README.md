@@ -32,6 +32,7 @@ Rules for adding a chapter:
 |---|---|---|
 | BASE-01 | Windows internals for defenders | `BASE-01/` |
 | BASE-02 | Linux for defenders | `BASE-02/` |
+| BASE-03 | Active Directory from the attacker's view | `BASE-03/` |
 
 ## Standard lab
 
@@ -41,7 +42,7 @@ Built in chapter L1-03.
 |---|---|
 | Domain | `corp.internal` |
 | Domain controller | `DC01` at `10.10.10.10` |
-| Windows clients | `WS01`, `WS02` |
+| Windows clients | `WS01` at `10.10.10.21`, `WS02` at `10.10.10.22` (Windows 11 24H2, set in BASE-03) |
 | Linux server | `SRV-LNX01` at `10.10.10.30` (Ubuntu Server 24.04 LTS, hostname `srv-lnx01`, set in BASE-02) |
 | Wazuh manager | `10.10.10.50` |
 | Security Onion sensor | `10.10.10.60` |
@@ -55,3 +56,4 @@ Chapter-specific ID ranges, so rules from different chapters never collide:
 |---|---|---|
 | BASE-01 | 100100-100121 (used) | none |
 | BASE-02 | 100200-100249 | 1020001-1020009 |
+| BASE-03 | 100300-100349 | none |
