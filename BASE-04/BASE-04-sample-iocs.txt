@@ -1,0 +1,6 @@
+Threat note (training sample, all indicators are documentation values or invented)
+The phishing mail linked to hxxps://login-corp-internal[.]top/owa/auth.php and to hxxp://203.0.113[.]77/d/inv.zip
+Payload dropped as invoice.exe, SHA256 9f2c1a7d5b3e8f40a1c6e2d9b7f30a5c8e1d4b6a2f9c0e7d3b5a1f8c6e2d4b90
+MD5 of the loader: 5d41402abc4b2a76b9719d911017c592
+C2 beacons to cdn-update[.]xyz and to 198.51.100.23 on 443; internal pivot seen from 10.10.99.5.
+Do not confuse a version string like 10.0.26100.1 or a file name like report.pdf with an IOC.

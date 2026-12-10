@@ -1,0 +1,20 @@
+2026-12-12T07:12:44.118203+00:00 srv-lnx01 sshd[1874]: Accepted publickey for sysadmin from 10.10.10.21 port 52114 ssh2: ED25519 SHA256:q3J8mWl0pZ5eYwq2bJkQyq7f0Xh1o4n8m2c9TzK7aVs
+2026-12-12T07:12:44.130551+00:00 srv-lnx01 sshd[1874]: pam_unix(sshd:session): session opened for user sysadmin(uid=1000) by sysadmin(uid=0)
+2026-12-12T19:05:02.441907+00:00 srv-lnx01 sshd[3311]: Invalid user admin from 10.10.99.5 port 40112
+2026-12-12T19:05:04.902115+00:00 srv-lnx01 sshd[3311]: Failed password for invalid user admin from 10.10.99.5 port 40112 ssh2
+2026-12-12T19:05:06.377420+00:00 srv-lnx01 sshd[3313]: Failed password for root from 10.10.99.5 port 40118 ssh2
+2026-12-12T19:05:08.950031+00:00 srv-lnx01 sshd[3313]: Failed password for root from 10.10.99.5 port 40118 ssh2
+2026-12-12T19:05:11.204876+00:00 srv-lnx01 sshd[3316]: Failed password for deploy from 10.10.99.5 port 40126 ssh2
+2026-12-12T19:05:13.663190+00:00 srv-lnx01 sshd[3316]: Failed password for deploy from 10.10.99.5 port 40126 ssh2
+2026-12-12T19:05:15.009771+00:00 srv-lnx01 sshd[3318]: Invalid user oracle from 10.10.99.5 port 40131
+2026-12-12T19:05:17.448320+00:00 srv-lnx01 sshd[3318]: Failed password for invalid user oracle from 10.10.99.5 port 40131 ssh2
+2026-12-12T19:05:19.112054+00:00 srv-lnx01 sshd[3320]: Invalid user  from 10.10.99.5 port 40135
+2026-12-12T19:05:21.535817+00:00 srv-lnx01 sshd[3320]: Failed password for invalid user  from 10.10.99.5 port 40135 ssh2
+2026-12-12T19:05:23.020468+00:00 srv-lnx01 sshd[3320]: Connection closed by invalid user  10.10.99.5 port 40135 [preauth]
+Dec 12 19:21:05 10.10.10.1 firewall,info ATK-SEG forward: in:ether3 out:ether2, connection-state:new src-mac 00:0c:29:5e:41:a7, proto TCP (SYN), 10.10.99.5:41877->10.10.10.21:445, len 60
+Dec 12 19:21:07 10.10.10.1 firewall,info ATK-SEG forward: in:ether3 out:ether2, connection-state:new src-mac 00:0c:29:5e:41:a7, proto TCP (SYN), 10.10.99.5:52630->10.10.10.21:445, len 60
+Dec 12 19:21:10 10.10.10.1 firewall,info ATK-SEG forward: in:ether3 out:ether2, connection-state:new src-mac 00:0c:29:5e:41:a7, proto TCP (SYN), 10.10.99.5:47012->10.10.10.21:445, len 60
+Dec 12 19:39:58 10.10.10.1 firewall,info ATK-SEG forward: in:ether3 out:ether2, connection-state:new src-mac 00:0c:29:5e:41:a7, proto UDP, 10.10.99.5:53344->10.10.10.10:53, len 62
+Dec 12 19:40:12 10.10.10.1 firewall,info ATK-SEG forward: in:ether3 out:ether2, connection-state:new src-mac 00:0c:29:5e:41:a7, proto TCP (SYN), 10.10.99.5:44190->10.10.10.21:445, len 60
+Dec 12 19:58:40 10.10.10.1 firewall,info ATK-SEG forward: in:ether3 out:ether2, connection-state:new src-mac 00:0c:29:5e:41:a7, proto TCP (SYN), 10.10.99.5:50871->10.10.10.21:445, len 60
+Dec 12 19:59:02 10.10.10.1 firewall,info ATK-SEG forward: in:ether3 out:ether2, connection-state:new src-mac 00:0c:29:5e:41:a7, proto TCP (SYN), 10.10.99.5:50874->10.10.10.21:445, len 60

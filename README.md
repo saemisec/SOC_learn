@@ -33,6 +33,7 @@ Rules for adding a chapter:
 | BASE-01 | Windows internals for defenders | `BASE-01/` |
 | BASE-02 | Linux for defenders | `BASE-02/` |
 | BASE-03 | Active Directory from the attacker's view | `BASE-03/` |
+| BASE-04 | Scripting for analysts | `BASE-04/` |
 
 ## Standard lab
 
@@ -46,6 +47,8 @@ Built in chapter L1-03.
 | Linux server | `SRV-LNX01` at `10.10.10.30` (Ubuntu Server 24.04 LTS, hostname `srv-lnx01`, set in BASE-02) |
 | Wazuh manager | `10.10.10.50` |
 | Security Onion sensor | `10.10.10.60` |
+| Wazuh agent IDs | DC01 `001`, WS01 `002`, SRV-LNX01 `003`, WS02 `004` (set in BASE-04) |
+| MikroTik LAN gateway | `10.10.10.1` (attacker segment on ether3, LAN on ether2, set in BASE-04 sample logs) |
 | Attacker segment | `10.10.99.0/24` (isolated), example attacker host `10.10.99.5` |
 
 All attack simulations run only inside this isolated lab.
@@ -57,3 +60,4 @@ Chapter-specific ID ranges, so rules from different chapters never collide:
 | BASE-01 | 100100-100121 (used) | none |
 | BASE-02 | 100200-100249 | 1020001-1020009 |
 | BASE-03 | 100300-100349 | none |
+| BASE-04 | 100400-100449 | none |

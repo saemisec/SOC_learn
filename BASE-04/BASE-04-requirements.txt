@@ -1,0 +1,5 @@
+# BASE-04 : Scripting for analysts - Python packages (analysis VM, Python 3.10+)
+# pip install -r BASE-04-requirements.txt      (inside a venv: python3 -m venv ~/venv-base04)
+evtx==0.17.0          # EVTX parser (Rust core, pyevtx-rs). Used by BASE-04-evtx2json.py
+python-evtx==0.8.1    # pure-Python fallback parser. Optional
+requests>=2.32        # REST calls in BASE-04-wazuh-api.py and BASE-04-enrich-ip.py

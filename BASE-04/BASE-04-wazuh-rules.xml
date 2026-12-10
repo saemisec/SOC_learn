@@ -1,0 +1,84 @@
+<!--
+  BASE-04 : Scripting for analysts
+  Custom Wazuh rules that close the gap the chapter's scenario found: a SLOW password spray
+  (one try per account, about one every 45-55 s) never reaches the built-in rule 60204
+  (8 failures from the same win.eventdata.ipAddress in 240 s), so nothing fired. The daily script
+  summary found it. These rules move that finding into the SIEM.
+
+  Install on the Wazuh manager (10.10.10.50):
+    cp BASE-04-wazuh-rules.xml /var/ossec/etc/rules/
+    chown wazuh:wazuh /var/ossec/etc/rules/BASE-04-wazuh-rules.xml && chmod 660 /var/ossec/etc/rules/BASE-04-wazuh-rules.xml
+    /var/ossec/bin/wazuh-analysisd -t && systemctl restart wazuh-manager
+
+  Base rules we build on (0580-win-security_rules.xml, Wazuh 4.14.11, checked in the source):
+    60122  4625 "Logon Failure - Unknown user or bad password" (level 5, group authentication_failed)
+    60106  4624 "Windows Logon Success" (level 3)
+    60204  8 x authentication_failed with the same win.eventdata.ipAddress in 240 s (level 10)
+  Options used: frequency (2-9999), timeframe (1-99999 s), same_field, different_field,
+  if_matched_group, if_matched_sid. Syntax from the Wazuh 4.14 ruleset reference.
+
+  NOT TESTED on a live manager in the thread that wrote this chapter (no manager available, and
+  wazuh-logtest cannot replay Windows eventchannel events, Wazuh issue 2765). Test it in the lab:
+  run the spray in section 3 of the chapter, then
+    jq -c 'select(.rule.id | startswith("1004"))' /var/ossec/logs/alerts/alerts.json
+
+  Wazuh rule ID range used by BASE-04: 100400-100449.
+-->
+<group name="windows,base04,authentication,">
+
+  <!-- network logon attempt for an account that does not exist (SubStatus 0xc0000064).
+       One alone is often a typo. It stays in group authentication_failed, so 60204 and 100400
+       still count it after this rule takes the event away from 60122. -->
+  <rule id="100402" level="5">
+    <if_sid>60122</if_sid>
+    <field name="win.eventdata.subStatus">^0xc0000064$</field>
+    <field name="win.eventdata.logonType">^3$</field>
+    <description>BASE-04: network logon for non-existent account $(win.eventdata.targetUserName) from $(win.eventdata.ipAddress)</description>
+    <mitre>
+      <id>T1110.003</id>
+    </mitre>
+    <group>authentication_failed,base04_spray,</group>
+  </rule>
+
+  <!-- 5 of those from one IP within 10 minutes = someone is guessing account names -->
+  <rule id="100403" level="8" frequency="5" timeframe="600">
+    <if_matched_sid>100402</if_matched_sid>
+    <same_field>win.eventdata.ipAddress</same_field>
+    <description>BASE-04: 5 logon attempts for non-existent accounts from $(win.eventdata.ipAddress) within 10 minutes</description>
+    <mitre>
+      <id>T1110.003</id>
+    </mitre>
+    <group>authentication_failures,base04_spray,</group>
+  </rule>
+
+  <!-- 10 failed logons from one source IP, each for a DIFFERENT account, within 1 hour = spray.
+       different_field makes every counted event carry a new targetUserName, so 40 tries on one
+       account (brute force) do not count here; 60204 already covers that case.
+       if_matched_group (not if_matched_sid 60122) on purpose: 100402 turns some 4625s into its own
+       rule ID, and they must still count. 60204 uses the same group for the same reason. -->
+  <rule id="100400" level="10" frequency="10" timeframe="3600">
+    <if_matched_group>authentication_failed</if_matched_group>
+    <same_field>win.eventdata.ipAddress</same_field>
+    <different_field>win.eventdata.targetUserName</different_field>
+    <description>BASE-04: possible password spray from $(win.eventdata.ipAddress): 10 different accounts failed within 1 hour</description>
+    <mitre>
+      <id>T1110.003</id>
+    </mitre>
+    <group>authentication_failures,base04_spray,</group>
+  </rule>
+
+  <!-- a network or RDP logon that SUCCEEDS from an IP that sprayed in the last hour. This is the incident. -->
+  <rule id="100401" level="13" timeframe="3600">
+    <if_sid>60106</if_sid>
+    <if_matched_sid>100400</if_matched_sid>
+    <same_field>win.eventdata.ipAddress</same_field>
+    <field name="win.eventdata.logonType">^3$|^10$</field>
+    <description>BASE-04: $(win.eventdata.targetUserName) logged on from $(win.eventdata.ipAddress), which was password spraying within the last hour</description>
+    <mitre>
+      <id>T1110.003</id>
+      <id>T1078.002</id>
+    </mitre>
+    <group>authentication_success,base04_spray,</group>
+  </rule>
+
+</group>
