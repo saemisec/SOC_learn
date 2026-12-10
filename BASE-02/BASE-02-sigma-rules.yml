@@ -1,0 +1,245 @@
+# BASE-02 : Linux for defenders
+# Sigma rules for the miner scenario: execution from writable paths, kernel-thread masquerading,
+# systemd and cron persistence, chattr, SSH authorized_keys.
+# One YAML document per rule, separated by "---".
+#
+# Logsource notes:
+#   product linux / service auditd: one Sigma event = one auditd RECORD (SYSCALL, EXECVE, PATH, ...).
+#   Many SIEMs group the records of one event (Wazuh does with log_format audit); others do not.
+#   Check how your pipeline maps the fields before you trust a conversion.
+#   PATH "name" can be RELATIVE to the CWD record (crontab writes "crontabs/root" with cwd=/var/spool/cron),
+#   so rules on file paths use endswith or the audit key, not a full-path match.
+#   Keys such as base02_cron come from BASE-02/BASE-02-audit.rules.
+# Sigma string matching is case-insensitive unless the |cased modifier is used.
+# ATT&CK version used for tags: v20.1 (Defense Evasion was split into Stealth TA0005 and
+#   Defense Impairment TA0112 in v19; tags below use attack.stealth and attack.defense-impairment).
+# Brute force: plain Sigma has no portable field for the sshd source IP in raw syslog text, so the
+#   threshold logic stays in Wazuh (rules 5763, 5712, 40112 and BASE-02 100220).
+# Convert with sigma-cli, for example:
+#   sigma convert -t <backend> -p <pipeline> BASE-02/BASE-02-sigma-rules.yml
+
+title: BASE-02 Execution From World-Writable Directory
+id: 9191afe6-6fc4-4b18-90fb-9a7f20ee2fd3
+status: experimental
+description: |
+    Detects a successful execve of a program that lives in /tmp, /var/tmp or /dev/shm.
+    Miners and droppers run from there because every user can write to these directories.
+references:
+    - https://attack.mitre.org/techniques/T1105/
+author: SOC_learn BASE-02
+date: 2026-12-10
+tags:
+    - attack.execution
+logsource:
+    product: linux
+    service: auditd
+detection:
+    selection:
+        type: 'SYSCALL'
+        syscall:
+            - 'execve'
+            - '59'
+            - 'execveat'
+            - '322'
+        success: 'yes'
+        exe|startswith:
+            - '/tmp/'
+            - '/var/tmp/'
+            - '/dev/shm/'
+    condition: selection
+falsepositives:
+    - Installers and build tools that unpack and run helpers from /tmp (review the parent and auid)
+level: medium
+---
+title: BASE-02 Process Started With Kernel Thread Like Argv0
+id: 03b97982-e599-486e-82c9-cfaf50af847e
+status: experimental
+description: |
+    Detects an execve whose argv[0] looks like a kernel thread name in brackets, for example "[kworker/1:2]".
+    Kernel threads are created by kthreadd and never come from execve, so any EXECVE record with such an argv[0]
+    is a user-space process pretending to be one (bash "exec -a", or a loader that sets argv[0]).
+references:
+    - https://attack.mitre.org/techniques/T1036/005/
+author: SOC_learn BASE-02
+date: 2026-12-10
+tags:
+    - attack.stealth
+    - attack.t1036.005
+logsource:
+    product: linux
+    service: auditd
+detection:
+    selection:
+        type: 'EXECVE'
+        a0|re: '^\[.+\]$'
+    condition: selection
+falsepositives:
+    - Unknown. Some container init helpers rename themselves, but not with brackets (not seen in the lab)
+level: high
+---
+title: BASE-02 Executable Named Like A Kernel Thread
+id: 4352c66b-27dd-45ab-a84d-3936283069f0
+status: experimental
+description: |
+    Detects execution of a file whose name imitates a kernel thread (kworker, kswapd0, ksoftirqd, kthreadd, kdevtmpfs).
+    Kernel threads have no executable file, so a file on disk with such a name is a masquerade.
+references:
+    - https://attack.mitre.org/techniques/T1036/005/
+author: SOC_learn BASE-02
+date: 2026-12-10
+tags:
+    - attack.stealth
+    - attack.t1036.005
+logsource:
+    product: linux
+    service: auditd
+detection:
+    selection:
+        type: 'SYSCALL'
+        exe|re: '/(kworker|kswapd[0-9]*|ksoftirqd|kthreadd|kdevtmpfs|kblockd|khugepaged)[^/]*$'
+    condition: selection
+falsepositives:
+    - None expected
+level: high
+---
+title: BASE-02 Systemd Unit File Created Or Modified
+id: 93be92ac-7f3b-43af-8bd7-abf2b9b75dbb
+status: experimental
+description: |
+    Detects creation or modification of a unit file in the systemd system unit directories.
+    The PATH record of the write carries the file name; nametype CREATE means a new file.
+references:
+    - https://attack.mitre.org/techniques/T1543/002/
+author: SOC_learn BASE-02
+date: 2026-12-10
+tags:
+    - attack.persistence
+    - attack.privilege-escalation
+    - attack.t1543.002
+logsource:
+    product: linux
+    service: auditd
+detection:
+    selection_path:
+        type: 'PATH'
+        name|startswith:
+            - '/etc/systemd/system/'
+            - '/usr/lib/systemd/system/'
+            - '/lib/systemd/system/'
+        name|endswith:
+            - '.service'
+            - '.timer'
+        nametype:
+            - 'CREATE'
+            - 'NORMAL'
+    condition: selection_path
+falsepositives:
+    - Package installation and upgrades (correlate with dpkg/rpm/dnf in the SYSCALL record of the same event)
+    - Administrators deploying services (correlate with change tickets)
+level: medium
+---
+title: BASE-02 Cron Spool Or Cron Directory Modified
+id: 21fb2ae7-72a0-45a8-b05e-c0a039741a7a
+status: experimental
+description: |
+    Detects writes to cron locations through the audit key from BASE-02-audit.rules.
+    A user crontab written with "crontab -" appears as a rename of crontabs/tmp.XXXXXX to crontabs/<user>
+    (Debian/Ubuntu) with a relative PATH name, which is why this rule uses the key instead of the path.
+references:
+    - https://attack.mitre.org/techniques/T1053/003/
+author: SOC_learn BASE-02
+date: 2026-12-10
+tags:
+    - attack.persistence
+    - attack.execution
+    - attack.t1053.003
+logsource:
+    product: linux
+    service: auditd
+detection:
+    selection:
+        type: 'SYSCALL'
+        key: 'base02_cron'
+    condition: selection
+falsepositives:
+    - Administrators editing crontabs, package maintenance scripts
+level: medium
+---
+title: BASE-02 Chattr Sets Immutable Or Append-Only Flag
+id: a9961d1a-a1d5-45d4-b1c1-71bb9b78480d
+status: experimental
+description: |
+    Detects chattr setting the immutable (i) or append-only (a) attribute. Miners lock their binary, unit and
+    crontab so that cleanup fails with "Operation not permitted".
+references:
+    - https://attack.mitre.org/techniques/T1222/002/
+author: SOC_learn BASE-02
+date: 2026-12-10
+tags:
+    - attack.defense-impairment
+    - attack.t1222.002
+logsource:
+    product: linux
+    category: process_creation
+detection:
+    selection_img:
+        Image|endswith: '/chattr'
+    selection_flag:
+        CommandLine|re: ' [+=][a-zA-Z]*[ia]( |$)'
+    condition: all of selection_*
+falsepositives:
+    - Hardening scripts that lock files such as /etc/resolv.conf
+level: medium
+---
+title: BASE-02 SSH Authorized Keys File Written
+id: a8762c58-e2a7-4234-9f8b-04bb43cfed6f
+status: experimental
+description: |
+    Detects a write to an authorized_keys file seen through an auditd watch (PATH record).
+    BASE-02-audit.rules watches only /root/.ssh/; use Wazuh FIM with wildcards for every user's ~/.ssh.
+references:
+    - https://attack.mitre.org/techniques/T1098/004/
+author: SOC_learn BASE-02
+date: 2026-12-10
+tags:
+    - attack.persistence
+    - attack.privilege-escalation
+    - attack.t1098.004
+logsource:
+    product: linux
+    service: auditd
+detection:
+    selection:
+        type: 'PATH'
+        name|endswith:
+            - 'authorized_keys'
+            - 'authorized_keys2'
+    condition: selection
+falsepositives:
+    - ssh-copy-id and configuration management (Ansible, Puppet) deploying keys
+level: high
+---
+title: BASE-02 Process Running From Deleted Binary Reported By Triage Script
+id: d2dfe0c9-d94b-4709-9ea0-d398852cf192
+status: experimental
+description: |
+    Matches the BASE02_DELETED_EXE marker printed by BASE-02-proc-triage.sh --wazuh when it runs as a Wazuh
+    command. Shown here so that non-Wazuh SIEMs that ingest the same output can alert on it.
+references:
+    - https://attack.mitre.org/techniques/T1070/004/
+author: SOC_learn BASE-02
+date: 2026-12-10
+tags:
+    - attack.stealth
+    - attack.t1070.004
+logsource:
+    product: linux
+    service: base02-proc-triage
+    definition: 'Output lines of BASE-02/BASE-02-proc-triage.sh --wazuh, one finding per line'
+detection:
+    keywords:
+        - 'BASE02_DELETED_EXE'
+    condition: keywords
+falsepositives:
+    - Long-running daemons after a package upgrade replaced their binary (restart them); memfd-based runtimes
+level: medium

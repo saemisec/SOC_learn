@@ -26,6 +26,13 @@ Rules for adding a chapter:
 - Start every file name with the chapter ID, for example `L3-02-sigma-rules.yml` or `L1-02-sysmon-config.xml`.
 - Chapter text refers to its files as `<ID>/<file name>`.
 
+## Chapters
+
+| ID | Title | Folder |
+|---|---|---|
+| BASE-01 | Windows internals for defenders | `BASE-01/` |
+| BASE-02 | Linux for defenders | `BASE-02/` |
+
 ## Standard lab
 
 Built in chapter L1-03.
@@ -35,9 +42,16 @@ Built in chapter L1-03.
 | Domain | `corp.internal` |
 | Domain controller | `DC01` at `10.10.10.10` |
 | Windows clients | `WS01`, `WS02` |
-| Linux server | `SRV-LNX01` |
+| Linux server | `SRV-LNX01` at `10.10.10.30` (Ubuntu Server 24.04 LTS, hostname `srv-lnx01`, set in BASE-02) |
 | Wazuh manager | `10.10.10.50` |
 | Security Onion sensor | `10.10.10.60` |
-| Attacker segment | `10.10.99.0/24` (isolated) |
+| Attacker segment | `10.10.99.0/24` (isolated), example attacker host `10.10.99.5` |
 
 All attack simulations run only inside this isolated lab.
+
+Chapter-specific ID ranges, so rules from different chapters never collide:
+
+| Chapter | Wazuh rule IDs | Suricata SIDs |
+|---|---|---|
+| BASE-01 | 100100-100121 (used) | none |
+| BASE-02 | 100200-100249 | 1020001-1020009 |

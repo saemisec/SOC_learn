@@ -1,0 +1,22 @@
+# BASE-02 : Linux for defenders
+# Suricata rules for miner pool traffic (Stratum-style JSON-RPC over plain TCP).
+# Tested with Suricata 7.0.3 against a PCAP of BASE-02-simulate-miner.sh traffic (Dec 2026).
+#
+# Where : Security Onion 2.4 sensor (10.10.10.60), or any Suricata 7 sensor that sees SRV-LNX01 traffic.
+#         The sensor only sees SRV-LNX01 -> 10.10.99.5 if that traffic crosses the SPAN/TAP it monitors.
+# Load  : Security Onion 2.4 manages local rules in its web UI (Detections). The exact menu differs between
+#         2.4 minor versions; check the Security Onion documentation for your version.
+#         Plain Suricata: add the file to rule-files in suricata.yaml, then: suricata -T -c /etc/suricata/suricata.yaml
+# SIDs  : 1020001-1020009 reserved for BASE-02 (1000000-1999999 is the local-use range).
+#
+# Limits: real pools often use TLS (port 443 or 3333 with TLS). Then the payload is invisible and these rules
+#         stay silent; use JA3/JA4, SNI, DNS and destination reputation instead (later chapters).
+
+# XMRig-style login: {"id":1,"jsonrpc":"2.0","method":"login","params":{"login":...,"pass":...,"agent":...}}
+alert tcp $HOME_NET any -> any any (msg:"BASE-02 Stratum-style JSON-RPC miner login"; flow:established,to_server; content:"|22|method|22|"; content:"|22|login|22|"; distance:0; within:16; content:"|22|params|22|"; distance:0; content:"|22|agent|22|"; distance:0; classtype:coin-mining; sid:1020001; rev:1;)
+
+# Stratum v1 (Bitcoin-style pools): {"id":1,"method":"mining.subscribe","params":[...]}
+alert tcp $HOME_NET any -> any any (msg:"BASE-02 Stratum v1 mining.subscribe"; flow:established,to_server; content:"|22|mining.subscribe|22|"; classtype:coin-mining; sid:1020002; rev:1;)
+
+# Stratum v1 authorize: {"params":["wallet.worker","x"],"id":2,"method":"mining.authorize"}
+alert tcp $HOME_NET any -> any any (msg:"BASE-02 Stratum v1 mining.authorize"; flow:established,to_server; content:"|22|mining.authorize|22|"; classtype:coin-mining; sid:1020003; rev:1;)

@@ -1,0 +1,351 @@
+<!--
+  BASE-02 : Linux for defenders
+  Custom Wazuh rules for SRV-LNX01: auditd execution and persistence watches, SSH, sudo,
+  command-monitoring output of BASE-02-proc-triage.sh, and FIM on authorized_keys.
+
+  Install on the Wazuh manager (10.10.10.50):
+    cp BASE-02-wazuh-rules.xml /var/ossec/etc/rules/
+    chown wazuh:wazuh /var/ossec/etc/rules/BASE-02-wazuh-rules.xml && chmod 660 /var/ossec/etc/rules/BASE-02-wazuh-rules.xml
+    /var/ossec/bin/wazuh-analysisd -t && systemctl restart wazuh-manager
+
+  Built against the Wazuh 4.14.11 ruleset source (checked Dec 2026):
+    80700  auditd, "Audit: Messages grouped" (level 0)        0365-auditd_rules.xml
+    80705  auditd CONFIG_CHANGE / DAEMON_CONFIG (level 3)
+    5715   sshd authentication success (level 3)               0095-sshd_rules.xml
+    5763   sshd brute force, 8 x 5760 from one IP in 120 s (level 10)
+    5712   sshd brute force with non-existent users (level 10)
+    40112  failures followed by success, same IP, 240 s (level 12)   0280-attack_rules.xml
+    5402   sudo to root (level 3)                              0020-syslog_rules.xml
+    530    command monitoring output "ossec: output:" (level 0) 0015-ossec_rules.xml
+  Our audit keys (base02_*) are NOT in /var/ossec/etc/lists/audit-keys, so the stock rules 80780-80792
+  do not fire for them; the events stay at 80700 and the rules below take over.
+  Re-check these parent IDs after every Wazuh upgrade.
+
+  Requirements on the agent side: BASE-02-audit.rules loaded, and BASE-02-wazuh-agent-linux.xml in the
+  agent group's agent.conf (audit.log collection, command monitoring, FIM).
+
+  Rule ID range used by BASE-02: 100200-100249.
+  Rule 100200 is LAB ONLY at level 3 (it makes every execve searchable in the dashboard). Set it to 0 in production.
+
+  Status: XML validated, logic checked against the 4.14.11 ruleset source. Test every rule in your lab with
+  /var/ossec/bin/wazuh-logtest (sample lines are in the chapter, section 3.3) and with the simulation.
+-->
+
+<group name="local,base02,linux,audit,">
+
+  <!-- ===================== auditd: execution ===================== -->
+
+  <!-- LAB ONLY at level 3: every execve with our key. Production: level 0 (children still work). -->
+  <rule id="100200" level="3">
+    <if_sid>80700</if_sid>
+    <field name="audit.key">^base02_exec$</field>
+    <description>BASE-02: execve $(audit.exe) by auid $(audit.auid) uid $(audit.uid)</description>
+    <group>base02_exec,</group>
+  </rule>
+
+  <!-- execution from world-writable directories -->
+  <rule id="100201" level="10">
+    <if_sid>100200</if_sid>
+    <field name="audit.exe" type="pcre2">^/(tmp|var/tmp|dev/shm)/</field>
+    <description>BASE-02: program executed from a world-writable directory: $(audit.exe) (auid $(audit.auid), ppid $(audit.ppid))</description>
+    <group>base02_exec_suspicious_path,</group>
+  </rule>
+
+  <!-- execution from a hidden directory anywhere (/.name/) -->
+  <rule id="100202" level="10">
+    <if_sid>100200</if_sid>
+    <field name="audit.exe" type="pcre2">/\.[^/]+/</field>
+    <description>BASE-02: program executed from a hidden directory: $(audit.exe) (auid $(audit.auid))</description>
+    <mitre>
+      <id>T1564.001</id>
+    </mitre>
+    <group>base02_exec_suspicious_path,</group>
+  </rule>
+
+  <!-- a user-space binary named like a kernel thread. Kernel threads never come from execve. -->
+  <rule id="100203" level="12">
+    <if_sid>100200, 100201, 100202</if_sid>
+    <field name="audit.exe" type="pcre2">/(kworker|kswapd\d*|ksoftirqd|kthreadd|kdevtmpfs|kblockd|khugepaged|kcompactd\d*|migration)[^/]*$</field>
+    <description>BASE-02: executable named like a kernel thread: $(audit.exe) (comm $(audit.command), auid $(audit.auid))</description>
+    <mitre>
+      <id>T1036.005</id>
+    </mitre>
+    <group>base02_masquerade,</group>
+  </rule>
+
+  <!-- argv[0] set to a kernel-thread-like "[name]" (exec -a, or a loader that sets argv[0]) -->
+  <rule id="100204" level="12">
+    <if_sid>100200, 100201, 100202, 100203</if_sid>
+    <field name="audit.execve.a0" type="pcre2">^\[.+\]$</field>
+    <description>BASE-02: process started with a kernel-thread-like argv[0] $(audit.execve.a0): exe $(audit.exe)</description>
+    <mitre>
+      <id>T1036.005</id>
+    </mitre>
+    <group>base02_masquerade,</group>
+  </rule>
+
+  <!-- chattr setting the immutable or append-only flag (the watch on /usr/bin/chattr gives key base02_chattr) -->
+  <rule id="100205" level="8">
+    <if_sid>80700</if_sid>
+    <field name="audit.key">^base02_chattr$</field>
+    <regex type="pcre2">a\d+="[+=][a-zA-Z]*[ia]</regex>
+    <description>BASE-02: chattr set immutable/append-only flag (auid $(audit.auid)): check what was locked</description>
+    <mitre>
+      <id>T1222.002</id>
+    </mitre>
+    <group>base02_defense_impairment,</group>
+  </rule>
+
+  <!-- ===================== auditd: persistence watches ===================== -->
+
+  <rule id="100206" level="10">
+    <if_sid>80700</if_sid>
+    <field name="audit.key">^base02_persist$</field>
+    <description>BASE-02: write to a systemd/rc/udev persistence location: $(audit.file.name) by $(audit.exe) (auid $(audit.auid))</description>
+    <mitre>
+      <id>T1543.002</id>
+    </mitre>
+    <group>base02_persistence,</group>
+  </rule>
+
+  <!-- package managers legitimately write unit files: keep them visible but low -->
+  <rule id="100207" level="3">
+    <if_sid>100206</if_sid>
+    <field name="audit.exe" type="pcre2">^/usr/bin/(dpkg|rpm|dnf|yum|apt|apt-get|unattended-upgrade)$|^/usr/libexec/platform-python</field>
+    <description>BASE-02: package manager wrote a persistence location: $(audit.file.name) by $(audit.exe)</description>
+    <group>base02_persistence,</group>
+  </rule>
+
+  <rule id="100208" level="8">
+    <if_sid>80700</if_sid>
+    <field name="audit.key">^base02_cron$</field>
+    <description>BASE-02: cron/at location modified: $(audit.file.name) by $(audit.exe) (auid $(audit.auid))</description>
+    <mitre>
+      <id>T1053.003</id>
+    </mitre>
+    <group>base02_persistence,</group>
+  </rule>
+
+  <rule id="100209" level="12">
+    <if_sid>80700</if_sid>
+    <field name="audit.key">^base02_ssh$</field>
+    <description>BASE-02: sshd configuration or root authorized_keys modified: $(audit.file.name) by $(audit.exe) (auid $(audit.auid))</description>
+    <mitre>
+      <id>T1098.004</id>
+    </mitre>
+    <group>base02_persistence,</group>
+  </rule>
+
+  <rule id="100210" level="8">
+    <if_sid>80700</if_sid>
+    <field name="audit.key">^base02_identity$</field>
+    <description>BASE-02: account database modified: $(audit.file.name) by $(audit.exe) (auid $(audit.auid))</description>
+    <mitre>
+      <id>T1136.001</id>
+    </mitre>
+    <group>base02_identity,</group>
+  </rule>
+
+  <rule id="100211" level="10">
+    <if_sid>80700</if_sid>
+    <field name="audit.key">^base02_sudoers$</field>
+    <description>BASE-02: sudoers modified: $(audit.file.name) by $(audit.exe) (auid $(audit.auid))</description>
+    <mitre>
+      <id>T1548.003</id>
+    </mitre>
+    <group>base02_privilege,</group>
+  </rule>
+
+  <rule id="100212" level="8">
+    <if_sid>80700</if_sid>
+    <field name="audit.key">^base02_shellinit$</field>
+    <description>BASE-02: system-wide shell startup file modified: $(audit.file.name) by $(audit.exe)</description>
+    <mitre>
+      <id>T1546.004</id>
+    </mitre>
+    <group>base02_persistence,</group>
+  </rule>
+
+  <rule id="100213" level="13">
+    <if_sid>80700</if_sid>
+    <field name="audit.key">^base02_preload$</field>
+    <description>BASE-02: /etc/ld.so.preload written by $(audit.exe) (auid $(audit.auid)): possible userland rootkit</description>
+    <mitre>
+      <id>T1574.006</id>
+    </mitre>
+    <group>base02_persistence,</group>
+  </rule>
+
+  <rule id="100214" level="10">
+    <if_sid>80700</if_sid>
+    <field name="audit.key">^base02_pam$</field>
+    <description>BASE-02: PAM configuration modified: $(audit.file.name) by $(audit.exe)</description>
+    <mitre>
+      <id>T1556.003</id>
+    </mitre>
+    <group>base02_persistence,</group>
+  </rule>
+
+  <rule id="100215" level="10">
+    <if_sid>80700</if_sid>
+    <field name="audit.key">^base02_module$</field>
+    <description>BASE-02: kernel module load/unload by $(audit.exe) (auid $(audit.auid))</description>
+    <mitre>
+      <id>T1547.006</id>
+    </mitre>
+    <group>base02_persistence,</group>
+  </rule>
+
+  <rule id="100216" level="12">
+    <if_sid>80700</if_sid>
+    <field name="audit.key">^base02_auditcfg$</field>
+    <description>BASE-02: audit configuration touched or auditctl executed by $(audit.exe) (auid $(audit.auid))</description>
+    <mitre>
+      <id>T1685.004</id>
+    </mitre>
+    <group>base02_defense_impairment,</group>
+  </rule>
+
+  <!-- auditing switched off with auditctl -e 0 -->
+  <rule id="100217" level="13">
+    <if_sid>80705</if_sid>
+    <match>audit_enabled=0</match>
+    <description>BASE-02: kernel auditing was disabled (audit_enabled=0)</description>
+    <mitre>
+      <id>T1685.004</id>
+    </mitre>
+    <group>base02_defense_impairment,</group>
+  </rule>
+
+</group>
+
+<group name="local,base02,linux,syslog,sshd,">
+
+  <!-- success from an IP that triggered an SSH brute-force alert in the last hour.
+       40112 already covers the first 240 s and wins when both match; this rule covers the rest. -->
+  <rule id="100220" level="12" timeframe="3600">
+    <if_sid>5715</if_sid>
+    <if_matched_group>authentication_failures</if_matched_group>
+    <same_source_ip />
+    <description>BASE-02: SSH login for $(dstuser) from $(srcip), which was brute forcing within the last hour</description>
+    <mitre>
+      <id>T1110.001</id>
+      <id>T1021.004</id>
+    </mitre>
+    <group>base02_ssh,authentication_success,</group>
+  </rule>
+
+  <!-- password logins from outside the lab server/admin segment -->
+  <rule id="100221" level="8">
+    <if_sid>5715</if_sid>
+    <match>Accepted password for </match>
+    <srcip negate="yes">10.10.10.0/24</srcip>
+    <description>BASE-02: SSH password login for $(dstuser) from $(srcip), outside 10.10.10.0/24</description>
+    <mitre>
+      <id>T1078.003</id>
+      <id>T1021.004</id>
+    </mitre>
+    <group>base02_ssh,authentication_success,</group>
+  </rule>
+
+  <!-- direct root login over SSH (any method) -->
+  <rule id="100222" level="10">
+    <if_sid>5715</if_sid>
+    <regex type="pcre2">^Accepted \S+ for root from</regex>
+    <description>BASE-02: direct SSH login as root from $(srcip)</description>
+    <mitre>
+      <id>T1078.003</id>
+    </mitre>
+    <group>base02_ssh,authentication_success,</group>
+  </rule>
+
+  <!-- sudo straight into a root shell -->
+  <rule id="100225" level="8">
+    <if_sid>5402</if_sid>
+    <regex type="pcre2">COMMAND=(/usr)?/bin/(bash|sh|dash|zsh|su)( |$)</regex>
+    <description>BASE-02: root shell through sudo by $(srcuser)</description>
+    <mitre>
+      <id>T1548.003</id>
+    </mitre>
+    <group>base02_privilege,</group>
+  </rule>
+
+</group>
+
+<group name="local,base02,linux,process_monitor,">
+
+  <!-- output lines of BASE-02-proc-triage.sh run as a Wazuh <command> (log_format command) -->
+  <rule id="100230" level="10">
+    <if_sid>530</if_sid>
+    <match>BASE02_HIGHCPU </match>
+    <description>BASE-02: sustained high CPU process on agent: $(full_log)</description>
+    <mitre>
+      <id>T1496.001</id>
+    </mitre>
+    <group>base02_proc,</group>
+  </rule>
+
+  <rule id="100231" level="12">
+    <if_sid>530</if_sid>
+    <match>BASE02_DELETED_EXE </match>
+    <description>BASE-02: running process whose executable was deleted from disk</description>
+    <mitre>
+      <id>T1070.004</id>
+    </mitre>
+    <group>base02_proc,</group>
+  </rule>
+
+  <rule id="100232" level="13">
+    <if_sid>530</if_sid>
+    <match>BASE02_FAKE_KTHREAD </match>
+    <description>BASE-02: user-space process disguised as a kernel thread</description>
+    <mitre>
+      <id>T1036.005</id>
+    </mitre>
+    <group>base02_proc,</group>
+  </rule>
+
+  <rule id="100233" level="10">
+    <if_sid>530</if_sid>
+    <match>BASE02_TMP_EXE </match>
+    <description>BASE-02: running process with its executable in a world-writable or hidden directory</description>
+    <group>base02_proc,</group>
+  </rule>
+
+  <rule id="100234" level="12">
+    <if_sid>530</if_sid>
+    <match>BASE02_LD_PRELOAD </match>
+    <description>BASE-02: running process with LD_PRELOAD in its environment</description>
+    <mitre>
+      <id>T1574.006</id>
+    </mitre>
+    <group>base02_proc,</group>
+  </rule>
+
+</group>
+
+<group name="local,base02,linux,syscheck,">
+
+  <!-- FIM: any authorized_keys file added or changed (covers every user, not only root) -->
+  <rule id="100240" level="10">
+    <if_sid>550, 554</if_sid>
+    <field name="file" type="pcre2">/\.ssh/authorized_keys2?$</field>
+    <description>BASE-02: authorized_keys added or modified (see syscheck.path and syscheck.diff)</description>
+    <mitre>
+      <id>T1098.004</id>
+    </mitre>
+    <group>base02_persistence,</group>
+  </rule>
+
+  <!-- FIM: per-user systemd units (~/.config/systemd/user) -->
+  <rule id="100241" level="10">
+    <if_sid>550, 554</if_sid>
+    <field name="file" type="pcre2">/\.config/systemd/user/</field>
+    <description>BASE-02: per-user systemd unit added or modified (see syscheck.path)</description>
+    <mitre>
+      <id>T1543.002</id>
+    </mitre>
+    <group>base02_persistence,</group>
+  </rule>
+
+</group>

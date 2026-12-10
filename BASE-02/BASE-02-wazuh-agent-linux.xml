@@ -1,0 +1,61 @@
+<!--
+  BASE-02 : Linux for defenders
+  Centralized Wazuh agent configuration for Linux hosts (SRV-LNX01).
+
+  Where it goes (Wazuh manager 10.10.10.50):
+    /var/ossec/etc/shared/linux/agent.conf      (create the group first: /var/ossec/bin/agent_groups -a -g linux -q
+                                                  then add the agent:    /var/ossec/bin/agent_groups -a -i <agent-id> -g linux -q)
+  Validate before agents pull it:
+    /var/ossec/bin/verify-agent-conf -f /var/ossec/etc/shared/linux/agent.conf
+
+  On SRV-LNX01, once (commands pushed from agent.conf are refused without it):
+    echo "logcollector.remote_commands=1" >> /var/ossec/etc/local_internal_options.conf
+    install -m 0750 -o root -g wazuh BASE-02-proc-triage.sh /usr/local/sbin/BASE-02-proc-triage.sh
+    systemctl restart wazuh-agent
+
+  What the Wazuh 4.14 agent already collects on Ubuntu 24.04 without this file:
+    - journald (<location>journald</location>, log_format journald). The installer adds it when journalctl exists,
+      and then SKIPS /var/log/auth.log, /var/log/syslog, /var/log/kern.log and /var/log/secure (templates marked
+      "[!journald]" in the agent source). sshd, sudo and cron messages therefore arrive through journald.
+      Do not add /var/log/auth.log again: you would get every SSH event twice.
+    - /var/log/dpkg.log, syscheck defaults (/etc, /usr/bin, /usr/sbin, /bin, /sbin, /boot every 12 h), rootcheck, syscollector.
+  What it does NOT collect by default, and this file adds:
+    - /var/log/audit/audit.log with log_format "audit" (groups the records of one event into one log)
+    - command monitoring with BASE-02-proc-triage.sh every 5 minutes
+    - real-time FIM for persistence directories, with wildcards for every user's ~/.ssh and ~/.config/systemd/user
+
+  Version notes: journald collection exists in the agent installer since 4.9.0 (checked in the source, Dec 2026).
+  Wildcards in <directories> are documented in the syscheck reference; realtime works only on directories, not files.
+-->
+<agent_config os="Linux">
+
+  <localfile>
+    <log_format>audit</log_format>
+    <location>/var/log/audit/audit.log</location>
+  </localfile>
+
+  <!-- one output line per finding: BASE02_HIGHCPU / BASE02_DELETED_EXE / BASE02_FAKE_KTHREAD / BASE02_TMP_EXE / BASE02_LD_PRELOAD -->
+  <localfile>
+    <log_format>command</log_format>
+    <command>/usr/local/sbin/BASE-02-proc-triage.sh --wazuh --cpu 80</command>
+    <alias>base02-proc-triage</alias>
+    <frequency>300</frequency>
+  </localfile>
+
+  <syscheck>
+    <!-- SSH keys of root and every user; report_changes shows which key line was added -->
+    <directories realtime="yes" report_changes="yes">/root/.ssh</directories>
+    <directories realtime="yes" report_changes="yes">/home/*/.ssh</directories>
+    <!-- per-user systemd units -->
+    <directories realtime="yes" report_changes="yes">/home/*/.config/systemd/user</directories>
+    <directories realtime="yes" report_changes="yes">/root/.config/systemd/user</directories>
+    <!-- system persistence locations (auditd watches the same paths and adds who/what; FIM adds hashes and diffs) -->
+    <directories realtime="yes" report_changes="yes">/etc/systemd/system</directories>
+    <directories realtime="yes" report_changes="yes">/etc/cron.d</directories>
+    <directories realtime="yes" report_changes="yes">/var/spool/cron</directories>
+    <directories realtime="yes" report_changes="yes">/etc/sudoers.d</directories>
+    <directories realtime="yes">/usr/local/bin</directories>
+    <directories realtime="yes">/usr/local/sbin</directories>
+  </syscheck>
+
+</agent_config>
