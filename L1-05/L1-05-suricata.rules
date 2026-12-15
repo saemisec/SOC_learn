@@ -1,0 +1,59 @@
+# L1-05 : Network security monitoring - local Suricata rules for the Security Onion sensor (so01, 10.10.10.60).
+#
+# SID range for this chapter: 1130020-1130029  (L1-03: 1130001-1130009, L1-04: 1130010-1130019,
+#                                                BASE-05: 1050001-1050019)
+# HOME_NET = 10.10.10.0/24 (L1-03 section 3.12). EXTERNAL_NET = !$HOME_NET, so the attacker segment
+# 10.10.99.0/24 counts as "internet" for these rules. That is on purpose: in this lab 10.10.99.5 plays
+# the external C2 / staging server.
+#
+# Written against the Suricata 8.0 rule documentation (http.user_agent, http.host, http.uri, http.method,
+# dns.query sticky buffers; startswith/endswith; flow; threshold). Security Onion 2.4.201 upgraded Suricata
+# to 8.0.3; every rule here also uses only keywords that exist in Suricata 7.
+#
+# How to load (Security Onion 2.4.70 and later, checked in the 2.4 docs, Dec 2026):
+#   SOC > Detections > blue "+" > Language: Suricata > paste ONE rule > CREATE.
+#   The rule deploys at the next 15-minute cycle. Do NOT also drop this file into
+#   /nsm/rules/custom-local-repos/local-suricata : the docs warn that a file left there is re-imported on
+#   every sync and can overwrite changes made in the web UI. Choose one method (the chapter uses the UI).
+#
+# Test offline before loading (SRV-LNX01, Suricata 8 installed in BASE-05):
+#   suricata -T -S L1-05-suricata.rules -c /etc/suricata/suricata.yaml
+#   suricata -r t1052-ws01.pcap -S L1-05-suricata.rules -k none -l /tmp/l105
+#   jq -r 'select(.event_type=="alert")|[.timestamp,.src_ip,.dest_ip,.alert.signature_id,.alert.signature]|@tsv' /tmp/l105/eve.json
+#
+# NOT tested against live traffic by the author. The scenario data in the chapter is constructed.
+# ATT&CK version for mitre ids in metadata: v20.1.
+
+# ---------------------------------------------------------------------------------------------------------
+# 1130020  The scenario signature: exact match on the loader User-Agent from the (constructed) internal
+#          threat-intel report TR-2026-118. The tell is the missing space in "10.0;Win64" - real Chrome
+#          writes "Windows NT 10.0; Win64; x64". A ";" inside content must be written as |3B|.
+#          startswith + endswith = the whole header value must be exactly this string (no prefix, no suffix).
+#          No threshold in the rule on purpose: volume is handled in threshold.conf (chapter section 3.11),
+#          so the rule text stays identical to the TI report and easy to review.
+alert http $HOME_NET any -> $EXTERNAL_NET any (msg:"L1-05 USER_AGENTS Known loader User-Agent TR-2026-118 (malformed Chrome 96)"; flow:established,to_server; http.user_agent; content:"Mozilla/5.0 (Windows NT 10.0|3B|Win64|3B| x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/96.0.4664.110 Safari/537.36"; startswith; endswith; reference:url,wiki.corp.internal/intel/TR-2026-118; classtype:trojan-activity; metadata:created_at 2026_12_13, chapter L1-05, confidence High, mitre_tactic_id TA0011, mitre_technique_id T1071.001; sid:1130020; rev:1;)
+
+# 1130021  Host registration POST to the scenario C2 path. Independent of the User-Agent, so it still fires
+#          if the operator changes the UA (the UA is the cheapest thing for an attacker to change).
+alert http $HOME_NET any -> $EXTERNAL_NET any (msg:"L1-05 TROJAN C2 registration POST /cdn/v2/register (TR-2026-118)"; flow:established,to_server; http.method; content:"POST"; http.uri; content:"/cdn/v2/register"; startswith; reference:url,wiki.corp.internal/intel/TR-2026-118; classtype:trojan-activity; metadata:created_at 2026_12_13, chapter L1-05, mitre_technique_id T1071.001; sid:1130021; rev:1;)
+
+# 1130022  DNS lookup of the scenario C2 domain. Sees the client asking DC01, so it fires even if the HTTP
+#          request never leaves (blocked at FW01 or MikroTik). In the lab the zone is served by DC01
+#          (L1-05-Set-LabDnsZone.ps1). Also fires for DC01 itself if it forwards the query (it does not here).
+#          ATT&CK: mapped to T1071.001, the web C2 channel this lookup serves. NOT T1071.004 (that is C2
+#          carried inside DNS, e.g. TXT tasking); resolving a C2 name is not DNS C2 (chapter exam question 15).
+alert dns $HOME_NET any -> any any (msg:"L1-05 TROJAN DNS query for C2 domain static-cdn-sync.test (TR-2026-118)"; dns.query; content:"static-cdn-sync.test"; nocase; endswith; reference:url,wiki.corp.internal/intel/TR-2026-118; classtype:trojan-activity; metadata:created_at 2026_12_13, chapter L1-05, mitre_technique_id T1071.001; sid:1130022; rev:1;)
+
+# 1130023  Nmap Scripting Engine default HTTP User-Agent. Used in section 3.11 as the NOISY rule: the
+#          authorized internal scanner (SRV-LNX01, 10.10.10.30) produces it every week, the attacker
+#          (10.10.99.5) produces it during reconnaissance. Tuning must silence the first and keep the second.
+#          ET Open has an equivalent rule ("ET SCAN Nmap Scripting Engine User-Agent Detected ...");
+#          read its SID in SOC > Detections, the author did not verify it. The tuning procedure is identical.
+#          Any direction on purpose: internal-to-internal scans are what we want to see.
+alert http any any -> $HOME_NET any (msg:"L1-05 SCAN Nmap Scripting Engine User-Agent"; flow:established,to_server; http.user_agent; content:"Nmap Scripting Engine"; fast_pattern; classtype:attempted-recon; metadata:created_at 2026_12_13, chapter L1-05, mitre_technique_id T1046; sid:1130023; rev:1;)
+
+# ---------------------------------------------------------------------------------------------------------
+# Example of a BAD first draft of 1130020, kept as a comment for chapter section 2.4 and exam question 9.
+# Do not enable. Problems: matches any client still on Chrome 96 (old kiosks, embedded browsers, some
+# updaters), no flow direction, and "http_user_agent" is the legacy content modifier form.
+#alert http any any -> any any (msg:"bad UA rule"; content:"Chrome/96.0.4664.110"; http_user_agent; sid:1130029; rev:1;)

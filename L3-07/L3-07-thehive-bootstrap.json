@@ -1,0 +1,66 @@
+{
+  "_comment": "L3-07 TheHive objects created by L3-07-thehive-bootstrap.py (chapter section 3.4). Same content can be created by hand in the UI: Organisation > Custom fields / Case templates.",
+  "customFields": [
+    {"name": "l307-occurrences", "displayName": "Occurrences", "group": "l307", "type": "integer",
+     "description": "How many Wazuh alerts or user reports were folded into this alert by the L3-07 dedup.", "mandatory": false},
+    {"name": "l307-last-seen", "displayName": "Last seen", "group": "l307", "type": "date",
+     "description": "Time of the most recent duplicate (UTC).", "mandatory": false},
+    {"name": "l307-reporters", "displayName": "Reporters", "group": "l307", "type": "integer",
+     "description": "Number of distinct users who reported the same message (phishing intake).", "mandatory": false},
+    {"name": "l307-suggestion", "displayName": "Suggested verdict", "group": "l307", "type": "string",
+     "description": "Rule-based suggestion of the intake glue. NOT a verdict. The analyst decides on evidence.", "mandatory": false,
+     "options": ["likely-malicious", "needs-analyst", "likely-benign", "simulation"]},
+    {"name": "l307-score", "displayName": "Intake score", "group": "l307", "type": "integer",
+     "description": "Sum of the weighted signals of L3-07-phish-intake.py (reasons are in the description).", "mandatory": false}
+  ],
+  "caseTemplates": [
+    {
+      "name": "L3-07 Endpoint containment",
+      "displayName": "L3-07 Endpoint containment",
+      "titlePrefix": "[CONTAIN]",
+      "description": "Case opened by the L3-07 glue for a containment-eligible Wazuh rule. Nothing has been executed when this case opens.",
+      "severity": 3,
+      "tlp": 2,
+      "pap": 2,
+      "tags": ["l307", "containment"],
+      "tasks": [
+        {"order": 0, "title": "Triage: verify the Wazuh evidence", "group": "triage",
+         "description": "Open the raw event (Wazuh alert id in the description). Process tree, user, parent, network. Write the verdict reason."},
+        {"order": 1, "title": "Containment approval", "group": "containment",
+         "description": "The Shuffle continue/abort links arrive in this task log. Approve only after the triage task. Write who approved and why. Default after 30 min: denied."},
+        {"order": 2, "title": "Scope: other hosts", "group": "scope",
+         "description": "Pivot the observables to all hosts: Wazuh archives, Velociraptor hunt (L3-04), MISP sightings."},
+        {"order": 3, "title": "Eradication and release", "group": "recovery",
+         "description": "Release with L1-07-Set-HostIsolation.ps1 -Disable only after eradication. Record event L107Isolation 201."},
+        {"order": 4, "title": "Close: verdict and lessons", "group": "close",
+         "description": "TP / FP / benign TP with evidence. Was the automation right? Feed rule tuning back to L3-02."}
+      ]
+    },
+    {
+      "name": "L3-07 Phishing report",
+      "displayName": "L3-07 Phishing report",
+      "titlePrefix": "[PHISH]",
+      "description": "Case for a user-reported message, opened from an alert of L3-07-phish-intake.py.",
+      "severity": 2,
+      "tlp": 2,
+      "pap": 2,
+      "tags": ["l307", "phishing"],
+      "tasks": [
+        {"order": 0, "title": "Verdict: check the suggestion against the evidence", "group": "triage",
+         "description": "Read headers, Authentication-Results, first external hop, URLs, attachments, enrichment colours. The suggestion is not a verdict."},
+        {"order": 1, "title": "Scope: message tracking on EX01", "group": "scope",
+         "description": "Run the prefilled L1-04-Get-PhishingScope.ps1 command from the alert description. Attach the CSV."},
+        {"order": 2, "title": "Purge approval and execution", "group": "containment",
+         "description": "SOC lead approves in this task. it.admin runs L1-04-Remove-PhishingMessage.ps1 first WITHOUT -Execute, then with -Execute. Evidence .eml is already in the vault."},
+        {"order": 3, "title": "Block IOCs", "group": "containment",
+         "description": "DNS sinkhole on DC01, FW01 block, MISP event (TLP:AMBER, distribution 0)."},
+        {"order": 4, "title": "Recipient hosts: detonation check", "group": "scope",
+         "description": "Wazuh: rule.id:(101401 or 101410 or 101411 or 101412 or 101415 or 101420 or 101421) for every recipient host since delivery."},
+        {"order": 5, "title": "Reply to reporters", "group": "comms",
+         "description": "Thank every reporter (count in l307-reporters). Template in L3-07-playbook-phishing-report.md."},
+        {"order": 6, "title": "Close: verdict and lessons", "group": "close",
+         "description": "TP / FP / benign TP. Was the suggestion right? Record for the monthly sample review."}
+      ]
+    }
+  ]
+}

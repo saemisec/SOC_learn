@@ -1,0 +1,13 @@
+# L3-07 : timer for l307-phish-intake.service. Every minute; a run that is still busy is not started twice
+# (a oneshot service that is still active is not restarted by its timer).
+[Unit]
+Description=L3-07 phishing intake every minute
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=60s
+AccuracySec=5s
+Unit=l307-phish-intake.service
+
+[Install]
+WantedBy=timers.target

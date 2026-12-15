@@ -1,0 +1,23 @@
+<!--
+  L3-02 : Detection engineering - additions to agent.conf of agent group "windows" (L1-03 3.9, L1-03-wazuh-groups.sh).
+  Purpose: FIM on the folder of the allowlisted inventory agent (rule 103260, chapter 4.3). Trust moves to the file
+  that the approved encoded launcher runs: if someone can change inv.ps1, they inherit the allowlist of 103250.
+
+  Install on the Wazuh manager (10.10.10.50), root: insert the <agent_config> block below into
+    /var/ossec/etc/shared/windows/agent.conf
+  (keep the existing <agent_config> blocks of BASE-01, L1-05, L1-07 - Wazuh merges several blocks in one file), then
+    /var/ossec/bin/verify-agent-conf -f /var/ossec/etc/shared/windows/agent.conf
+  The agents pick up the new shared config by themselves (it is pushed with the group files); confirm on WS01 in
+    C:\Program Files (x86)\ossec-agent\shared\agent.conf
+  and in ossec.log of the agent ("syscheck" lines mentioning CorpInventory).
+
+  realtime="yes": Windows FIM in real time for a small folder. report_changes is off: inv.ps1 is not secret, but
+  report_changes would copy file content to the manager, so keep it off by habit for anything that could hold data.
+  whodata would add the user who changed the file; it needs the SACL/audit settings Wazuh configures and is not used here.
+  Not tested on a live agent (chapter 10.4).
+-->
+<agent_config os="Windows">
+  <syscheck>
+    <directories realtime="yes" check_all="yes">C:\Program Files\CorpInventory</directories>
+  </syscheck>
+</agent_config>

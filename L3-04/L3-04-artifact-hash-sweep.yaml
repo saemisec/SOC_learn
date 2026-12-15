@@ -1,0 +1,77 @@
+name: Custom.Lab.Generic.HashSweep
+author: L3-04 (lab corp.internal)
+description: |
+  L3-04, DFIR at enterprise scale (chapter sections 3.6 and 4.3).
+  Find files whose SHA256 is in HashList, under a short list of staging and persistence folders.
+  Windows and Linux use different globs; the artifact picks them from info().OS.
+
+  Why a custom artifact when Windows.Search.FileFinder exists: FileFinder hashes every file it finds but does not
+  compare against a list, so on many hosts you sort through thousands of rows. This one returns only matches,
+  plus the label you gave each hash, which keeps hunt results readable in the scoping hour.
+
+  Limits (read before trusting "no hit"):
+  - a hash sweep finds only byte-identical copies. One changed byte, a different line ending (CRLF vs LF) or a
+    different variant for another OS gives a different hash. Pair it with the YARA hunt (L3-04-devsync.yar).
+  - only the globs below are searched. A copy elsewhere is not found. Widen the globs if time allows.
+  - files larger than MaxSize are skipped.
+  Version notes: written for Velociraptor 0.77.x VQL (glob, hash, info, to_dict, get). Import with
+  Artifacts > Add an Artifact (paste) or: velociraptor artifacts ... (see chapter section 3.6).
+
+type: CLIENT
+
+parameters:
+  - name: HashList
+    type: csv
+    description: SHA256 values to find, with a label each. Replace the sample row with the hash you measured.
+    default: |
+      SHA256,Label
+      5d3f8a1c0e7b92f4a6c1d08e3b7f5a2c9e4d61b0f8a3c27e5d9b14f60a8c3e71,devsync.cmd from WS02 (T-2141)
+  - name: WindowsGlobs
+    type: csv
+    default: |
+      Glob
+      C:/Users/*/AppData/Local/**/*.{cmd,bat,ps1,vbs,js,exe,dll}
+      C:/Users/*/AppData/Roaming/**/*.{cmd,bat,ps1,vbs,js,exe,dll}
+      C:/ProgramData/**/*.{cmd,bat,ps1,vbs,js,exe,dll}
+      C:/Users/Public/**
+      C:/Windows/Temp/**
+      C:/PerfLogs/**
+  - name: LinuxGlobs
+    type: csv
+    default: |
+      Glob
+      /home/*/.config/**
+      /home/*/.local/**
+      /home/*/.cache/**
+      /root/**
+      /tmp/**
+      /var/tmp/**
+      /dev/shm/**
+      /etc/cron*/**
+      /var/spool/cron/**
+  - name: MaxSize
+    type: int
+    description: Skip files bigger than this many bytes.
+    default: "52428800"
+
+sources:
+  - name: Matches
+    query: |
+      LET wanted <= SELECT lowcase(string=SHA256) AS SHA256, Label FROM HashList
+      LET wanted_hashes <= wanted.SHA256
+      LET label_of <= to_dict(item={ SELECT SHA256 AS _key, Label AS _value FROM wanted })
+      LET is_windows <= SELECT OS FROM info() WHERE OS = "windows"
+      LET globs <= if(condition=is_windows, then=WindowsGlobs.Glob, else=LinuxGlobs.Glob)
+
+      LET candidates = SELECT OSPath, Size, Mtime, Btime
+        FROM glob(globs=globs)
+        WHERE NOT IsDir AND Size > 0 AND Size < MaxSize
+
+      LET hashed = SELECT OSPath, Size, Mtime, Btime,
+                          lowcase(string=hash(path=OSPath).SHA256) AS SHA256
+        FROM candidates
+
+      SELECT OSPath, Size, Mtime, Btime, SHA256,
+             get(item=label_of, field=SHA256) AS Label
+      FROM hashed
+      WHERE SHA256 in wanted_hashes

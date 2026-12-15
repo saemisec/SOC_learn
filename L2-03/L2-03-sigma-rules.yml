@@ -1,0 +1,188 @@
+# L2-03 : Memory forensics
+# Sigma rules for the injection case INC-2027-003, mirroring L2-03-wazuh-rules.xml.
+# These are the live-detection counterpart to the memory forensics in the chapter: the same behaviour,
+# caught from Sysmon before (or instead of) needing the memory image.
+#
+# Backend/field notes:
+#  - Written against the Sysmon service (Microsoft-Windows-Sysmon/Operational).
+#  - Sysmon event IDs used: 8 (CreateRemoteThread), 3 (NetworkConnect), 10 (ProcessAccess),
+#    25 (ProcessTampering), 1 (ProcessCreate).
+#  - Field names are Sysmon's own (SourceImage, TargetImage, StartModule, DestinationIp, GrantedAccess, ...).
+#    When converting to Wazuh these map to win.eventdata.* with a lower-case first letter (see the XML).
+#  - levels and ATT&CK (v20.1): T1055 Process Injection. tactics: Stealth (TA0005), Privilege Escalation (TA0004).
+#  - NOT TESTED. Validate with sigma-cli/pySigma against your pipeline and tune the baselines.
+
+title: Remote Thread Created In Another Process (CreateRemoteThread)
+id: 6a1e2c40-0001-4b7a-9d31-l203a0000001
+status: experimental
+description: A process creates a thread in a different process. Baseline legitimate cross-process thread creators before alerting.
+references:
+  - https://attack.mitre.org/techniques/T1055/
+author: SOC handbook L2-03
+date: 2027/01/25
+logsource:
+  product: windows
+  service: sysmon
+detection:
+  selection:
+    EventID: 8
+  filter_same:
+    SourceImage|endswith: '.exe'
+    TargetImage|endswith: '.exe'
+  condition: selection and filter_same
+level: high
+tags:
+  - attack.t1055
+  - attack.ta0005
+---
+title: Injected Remote Thread With Empty StartModule
+id: 6a1e2c40-0002-4b7a-9d31-l203a0000002
+status: experimental
+description: >
+  A CreateRemoteThread whose StartModule is empty: the thread begins in memory not backed by any loaded
+  module. INC-2027-003 signature (updater.exe into notepad.exe).
+references:
+  - https://attack.mitre.org/techniques/T1055/002/
+author: SOC handbook L2-03
+date: 2027/01/25
+logsource:
+  product: windows
+  service: sysmon
+detection:
+  selection:
+    EventID: 8
+  empty_startmodule:
+    - StartModule: null
+    - StartModule: '-'
+    - StartModule: ''
+  condition: selection and empty_startmodule
+level: critical
+tags:
+  - attack.t1055
+  - attack.t1055.002
+  - attack.ta0005
+---
+title: Network Connection From A Non-Network Utility
+id: 6a1e2c40-0003-4b7a-9d31-l203a0000003
+status: experimental
+description: >
+  notepad.exe, calc.exe, mspaint.exe and similar GUI utilities have no reason to open a socket. A network
+  connection from one is a strong injection/beacon tell. INC-2027-003: notepad.exe to 10.10.99.5:443.
+references:
+  - https://attack.mitre.org/techniques/T1055/
+author: SOC handbook L2-03
+date: 2027/01/25
+logsource:
+  product: windows
+  service: sysmon
+detection:
+  selection:
+    EventID: 3
+    Image|endswith:
+      - '\notepad.exe'
+      - '\calc.exe'
+      - '\mspaint.exe'
+      - '\write.exe'
+      - '\charmap.exe'
+      - '\eudcedit.exe'
+      - '\wordpad.exe'
+  condition: selection
+level: high
+tags:
+  - attack.t1055
+  - attack.t1071.001
+  - attack.ta0011
+---
+title: Non-Network Utility Beaconing To Attacker Segment
+id: 6a1e2c40-0004-4b7a-9d31-l203a0000004
+status: experimental
+description: As above, but the destination is the lab attacker segment 10.10.99.0/24.
+author: SOC handbook L2-03
+date: 2027/01/25
+logsource:
+  product: windows
+  service: sysmon
+detection:
+  selection:
+    EventID: 3
+    Image|endswith:
+      - '\notepad.exe'
+      - '\calc.exe'
+      - '\mspaint.exe'
+    DestinationIp|startswith: '10.10.99.'
+  condition: selection
+level: critical
+tags:
+  - attack.t1055
+  - attack.t1071.001
+---
+title: Suspicious ProcessAccess With Injection Rights
+id: 6a1e2c40-0005-4b7a-9d31-l203a0000005
+status: experimental
+description: >
+  A process opens another with access masks typical of memory write + remote thread creation. Noisy
+  (EDR, AV, debuggers). Tune by SourceImage before raising the level.
+references:
+  - https://attack.mitre.org/techniques/T1055/
+author: SOC handbook L2-03
+date: 2027/01/25
+logsource:
+  product: windows
+  service: sysmon
+detection:
+  selection:
+    EventID: 10
+    GrantedAccess:
+      - '0x1F3FFF'
+      - '0x1FFFFF'
+      - '0x143A'
+      - '0x1410'
+      - '0x1438'
+      - '0x1F1FFF'
+  condition: selection
+level: medium
+tags:
+  - attack.t1055
+  - attack.ta0005
+---
+title: Process Tampering (Hollowing / Herpaderping)
+id: 6a1e2c40-0006-4b7a-9d31-l203a0000006
+status: experimental
+description: Sysmon event 25: the running image no longer matches its file on disk.
+references:
+  - https://attack.mitre.org/techniques/T1055/012/
+author: SOC handbook L2-03
+date: 2027/01/25
+logsource:
+  product: windows
+  service: sysmon
+detection:
+  selection:
+    EventID: 25
+  condition: selection
+level: critical
+tags:
+  - attack.t1055
+  - attack.t1055.012
+  - attack.ta0005
+---
+title: Execution From A User Temp Path
+id: 6a1e2c40-0007-4b7a-9d31-l203a0000007
+status: experimental
+description: >
+  Execution from %LOCALAPPDATA%\Temp. Low fidelity on its own (installers use Temp), useful as context for
+  injection alerts and as a hunt pivot. INC-2027-003 dropper updater.exe ran from here.
+author: SOC handbook L2-03
+date: 2027/01/25
+logsource:
+  product: windows
+  service: sysmon
+detection:
+  selection:
+    EventID: 1
+    Image|re: '(?i)\\users\\[^\\]+\\appdata\\local\\temp\\[^\\]+\.exe$'
+  condition: selection
+level: low
+tags:
+  - attack.t1055
+  - attack.ta0005

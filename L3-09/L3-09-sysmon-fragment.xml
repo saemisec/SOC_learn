@@ -1,0 +1,31 @@
+<!--
+  L3-09 : Sysmon fragment for the ransomware detections of L3-09-wazuh-rules.xml.
+    - FileCreate (event 11): ransom-note-like names anywhere, and binaries written under SYSVOL   -> rules 103900, 103901, 103922
+  Process creation (event 1) needs nothing new: 103923, 103930-103933 and 103950 work on the existing event 1 config.
+
+  Why this fragment exists: the lab config is sysmonconfig.xml from sysmon-modular (L1-03 section 3.10). Its FileCreate
+  includes are a curated list of risky locations and extensions. Whether a .txt note in an arbitrary folder (for
+  example C:\Shares\Finance\2027-09\SILTWAKE-README.txt) is logged by your release was NOT checked. If it is not,
+  103900/103901 never fire and you only have the FIM rules. Test: run L3-09-Invoke-TtxSeed.ps1 -Part Impact and look
+  for Sysmon 11 with TargetFilename *SILTWAKE-README.txt in wazuh-archives-* (chapter section 3.4).
+
+  Schema: Sysmon 15.x, schema 4.91 (L1-03 as-built). Check your binary: Sysmon64.exe -s | findstr schemaversion
+  Merge rule (same as L2-06-sysmon-lsass-fragment.xml): if a <FileCreate onmatch="include"> group already exists, add
+  the conditions to it instead of adding a second include group with different logic.
+  Where: \\DC01\Deploy$\Sysmon\sysmonconfig.xml, then update manifest.sha256 (L1-03 section 3.10, event 101).
+  Quick test on one host first:  Sysmon64.exe -c C:\Temp\sysmonconfig.xml
+
+  Volume: "readme" in a file name is common in installers and source trees. The Wazuh rule 103900 excludes Program
+  Files, WinSxS and user Temp; on developer workstations expect more noise. On a file server the volume of .txt
+  creations with these words is normally a handful per day.
+-->
+<Sysmon schemaversion="4.91">
+  <EventFiltering>
+    <RuleGroup name="L3-09 ransom note and SYSVOL binaries" groupRelation="or">
+      <FileCreate onmatch="include">
+        <TargetFilename name="technique_id=T1486,technique_name=Data Encrypted for Impact" condition="contains any">README;RESTORE;RECOVER;DECRYPT;HOW_TO;HOW-TO</TargetFilename>
+        <TargetFilename name="technique_id=T1484.001,technique_name=Group Policy Modification" condition="contains">\SYSVOL\</TargetFilename>
+      </FileCreate>
+    </RuleGroup>
+  </EventFiltering>
+</Sysmon>

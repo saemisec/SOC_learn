@@ -1,0 +1,234 @@
+<!--
+  L3-02 : Detection engineering
+  Hand translations of the Sigma rules in L3-02-sigma-rules.yml (no pySigma backend produces Wazuh XML; chapter 2.6),
+  the redesign of the noisy L1-07 rule 101705 (scenario, chapter 4), and one retirement (tombstone) of L3-01 103110.
+
+  Rule ID range used by L3-02: 103200-103299. Groups:
+    l302                 every rule of this chapter
+    l302_conf_high|med   confidence (Sigma has no confidence field; chapter 2.8)
+    l302_suppressed      approved, documented activity kept at level 3: indexed and countable, out of the queue
+  Tier 1 queue in the lab from this chapter on:  rule.level >= 7 and not rule.groups:l302_suppressed
+
+  Detection IDs and ADS : DE-2027-001 .. DE-2027-006 in L3-02-ads.md. Inventory: L3-02-detection-inventory.csv.
+
+  Install (normally done by L3-02-ci.sh deploy, chapter 3.3). Manual, on the Wazuh manager (10.10.10.50), root:
+    cp L3-02-wazuh-rules.xml /var/ossec/etc/rules/
+    chown wazuh:wazuh /var/ossec/etc/rules/L3-02-wazuh-rules.xml && chmod 660 /var/ossec/etc/rules/L3-02-wazuh-rules.xml
+    /var/ossec/bin/wazuh-analysisd -t && systemctl restart wazuh-manager
+  Load order matters (first matching sibling wins, children of a matching rule are evaluated next; L1-02 2.6).
+  This file sorts after BASE-*, L1-*, L2-*, L3-01-*, so it can overwrite their rules and hang children under them.
+
+  Depends on:
+    BASE-01 100100   lab-only "every Sysmon 1" visibility rule, a SIBLING of our Sysmon 1 rules under 61603. If it is
+                     evaluated first it shadows them. It is in <if_sid> below so our rules are also its children.
+                     If you delete 100100 in production, remove it from <if_sid> too (CI runs wazuh-analysisd -t).
+    BASE-02 100200   lab-only "every execve with key base02_exec" (level 3), parent of 103210.
+    L1-07   101705   encoded PowerShell, parent of 103250-103252.
+    L1-05            Defender/Operational collected in agent group "windows".
+  Built against the Wazuh 4.14.11 ruleset. Built-in parents used (re-check after every upgrade):
+    61603, 61618          Sysmon 1 (as BASE-01, L1-07, L3-01)
+    61615                 Sysmon 13 registry value set (as L1-07 101720)
+    62100, 62101, 62102   Defender Operational information / warning / error (as L1-07 101742)
+    62154                 used as the parent of 5007 in the Wazuh blog "Detecting Windows attacks with Microsoft Defender
+                          ASR and Wazuh". Its exact definition was NOT read from the ruleset file (chapter 10.4).
+                          It is listed so that our rule stays a child if 62154 is the built-in 5007 rule.
+    550, 554              syscheck file modified / added
+  Field notes:
+    win.eventdata.* lower-case first letter (L1-02). Two <field> tags with the same name in one rule are avoided.
+    Defender 5007 is matched on win.system.message, not on a decoded "New Value" field, because that field name was
+    not verified (the Wazuh blog shows "win.eventdata.new Value" with a space).
+  ATT&CK version for <mitre> IDs: v20.1 (T1685 = Disable or Modify Tools, tactic TA0112 Defense Impairment).
+  NOT TESTED on a live manager. First run in the lab is the real test: L3-02-run-tests.py logtest (chapter 3.3).
+-->
+
+<!-- ============================ DE-2027-001 : credential hive saved with reg.exe ============================ -->
+<group name="local,l302,windows,sysmon,credential_access,l302_conf_high,">
+
+  <!-- Same logic as the Sigma rule: reg.exe (OriginalFileName survives a rename), verb save|export, hive SAM, SYSTEM or
+       SECURITY followed by a quote or whitespace (subkeys such as hklm\system\currentcontrolset do not match). -->
+  <rule id="103201" level="12">
+    <if_sid>61603, 61618, 100100</if_sid>
+    <field name="win.eventdata.originalFileName" type="pcre2">(?i)^reg\.exe$</field>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)\s(?:save|export)\s+"?(?:hklm|hkey_local_machine)\\(?:sam|system|security)"?\s</field>
+    <description>L3-02 (DE-2027-001): credential hive saved with reg.exe on $(win.system.computer) by $(win.eventdata.user): $(win.eventdata.commandLine)</description>
+    <mitre>
+      <id>T1003.002</id>
+    </mitre>
+  </rule>
+
+</group>
+
+<!-- ============================ DE-2027-002 : Defender exclusion added ============================ -->
+<group name="local,l302,windows,defender,defense_impairment,l302_conf_high,">
+
+  <rule id="103202" level="12">
+    <if_sid>62100, 62101, 62102, 62154</if_sid>
+    <field name="win.system.eventID">^5007$</field>
+    <field name="win.system.message" type="pcre2">(?i)New value:\s*HKLM\\SOFTWARE\\(?:Policies\\)?Microsoft\\Windows Defender\\Exclusions\\(?:Paths|Extensions|Processes|IpAddresses)\\</field>
+    <description>L3-02 (DE-2027-002): Microsoft Defender exclusion added on $(win.system.computer) (5007; read New value in the message)</description>
+    <mitre>
+      <id>T1685</id>
+    </mitre>
+  </rule>
+
+  <!-- Child: the exclusion is a drive root, a user-writable folder or an executable/script extension. -->
+  <rule id="103203" level="14">
+    <if_sid>103202</if_sid>
+    <field name="win.system.message" type="pcre2">(?i)\\Exclusions\\(?:Paths\\(?:[A-Z]:\\?\s|[A-Z]:\\(?:Users|ProgramData|Windows\\Temp|Temp|PerfLogs)\\)|Extensions\\(?:exe|dll|ps1|bat|cmd|vbs|js|hta)\s)</field>
+    <description>L3-02 (DE-2027-002): BROAD Microsoft Defender exclusion (drive root, user-writable folder or executable extension) on $(win.system.computer)</description>
+    <mitre>
+      <id>T1685</id>
+    </mitre>
+  </rule>
+
+</group>
+
+<!-- ============================ DE-2027-003 : Linux account added to sudo/admin/wheel ============================ -->
+<group name="local,l302,linux,audit,account_manipulation,l302_conf_med,">
+
+  <!-- Child of BASE-02 100200 (every execve with key base02_exec). The argument test runs on the full grouped log
+       (EXECVE record a0..aN), because how many aN fields the Wazuh audit decoder extracts was not verified.
+       auditd writes an argument hex-encoded when it contains a space, a quote or a control character; "sudo" and
+       comma lists such as "sudo,docker" are written as plain text. -->
+  <rule id="103210" level="10">
+    <if_sid>100200</if_sid>
+    <field name="audit.exe" type="pcre2">^/usr/s?bin/(?:usermod|gpasswd|adduser)$</field>
+    <regex type="pcre2">\sa[1-9]\d*="?(?:[^"\s]*,)?(?:sudo|admin|wheel)(?:,[^"\s]*)?"?(?:\s|$)</regex>
+    <description>L3-02 (DE-2027-003): account added to a sudo/admin/wheel group on $(hostname) with $(audit.exe) (auid $(audit.auid))</description>
+    <mitre>
+      <id>T1098.007</id>
+    </mitre>
+  </rule>
+
+  <!-- Removal from the group (gpasswd -d / gpasswd delete-form) is not an escalation: level 3, still searchable. -->
+  <rule id="103211" level="3">
+    <if_sid>103210</if_sid>
+    <regex type="pcre2">\sa1="?(?:-d|--delete)"?\s</regex>
+    <description>L3-02 (DE-2027-003): account REMOVED from a sudo/admin/wheel group on $(hostname) (auid $(audit.auid))</description>
+  </rule>
+
+</group>
+
+<!-- ============================ DE-2027-004 : RDP enabled through the registry ============================ -->
+<group name="local,l302,windows,sysmon,lateral_movement,l302_conf_med,">
+
+  <rule id="103220" level="10">
+    <if_sid>61615</if_sid>
+    <field name="win.eventdata.targetObject" type="pcre2">(?i)\\Control\\Terminal Server\\fDenyTSConnections$</field>
+    <field name="win.eventdata.details" type="pcre2">(?i)^DWORD \(0x00000000\)$</field>
+    <description>L3-02 (DE-2027-004): RDP enabled through the registry on $(win.system.computer) by $(win.eventdata.image) ($(win.eventdata.user))</description>
+    <mitre>
+      <id>T1021.001</id>
+    </mitre>
+  </rule>
+
+  <!-- Policy key written by anything other than svchost.exe (the Group Policy client runs inside svchost). -->
+  <rule id="103221" level="10">
+    <if_sid>61615</if_sid>
+    <field name="win.eventdata.targetObject" type="pcre2">(?i)\\Policies\\Microsoft\\Windows NT\\Terminal Services\\fDenyTSConnections$</field>
+    <field name="win.eventdata.details" type="pcre2">(?i)^DWORD \(0x00000000\)$</field>
+    <field name="win.eventdata.image" type="pcre2" negate="yes">(?i)^c:\\windows\\system32\\svchost\.exe$</field>
+    <description>L3-02 (DE-2027-004): RDP policy value enabled outside Group Policy on $(win.system.computer) by $(win.eventdata.image) ($(win.eventdata.user))</description>
+    <mitre>
+      <id>T1021.001</id>
+    </mitre>
+  </rule>
+
+</group>
+
+<!-- ============================ DE-2027-005 : process memory dump via comsvcs.dll ============================ -->
+<group name="local,l302,windows,sysmon,credential_access,l302_conf_high,">
+
+  <!-- MiniDump by name or ordinal 24 (+24, leading zeros, and the 32-bit two's complement -4294967272). -->
+  <rule id="103230" level="13">
+    <if_sid>61603, 61618, 100100</if_sid>
+    <field name="win.eventdata.originalFileName" type="pcre2">(?i)^rundll32\.exe$</field>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)comsvcs(?:\.dll)?["']?\s*[,\s]\s*(?:minidump|#[+-]?0*(?:24|4294967272)\b)</field>
+    <description>L3-02 (DE-2027-005): process memory dump via comsvcs.dll on $(win.system.computer) by $(win.eventdata.user): $(win.eventdata.commandLine)</description>
+    <mitre>
+      <id>T1003.001</id>
+    </mitre>
+  </rule>
+
+</group>
+
+<!-- ============================ DE-2027-006 : redesign of L1-07 101705 (scenario) ============================ -->
+<!-- 101705 itself is NOT edited: it stays the base ("encoded PowerShell, any parent", level 10). These children refine it.
+     Order inside this group is the evaluation order: the approved source first, then the tiers. -->
+<group name="local,l302,windows,sysmon,powershell_cmdline,">
+
+  <!-- Approved source CHG-2027-026: \CORP-IT\Inventory-Agent, SYSTEM, every 10 minutes, on DC01, WS01, WS02.
+       All three conditions must hold. The command line is anchored at BOTH ends: appending to the approved blob
+       (TP-MIMIC) or prefixing it no longer matches. If Task Scheduler renders the command line differently from this
+       pattern, the rule simply never matches and 101705 keeps alerting (fails loud, not silent).
+       The blob launches C:\Program Files\CorpInventory\inv.ps1, so trust moves to that file: 103260 watches it.
+       Owner: CORP-IT (it.admin). Review date: 2027-07-14 (expiry of the approval). -->
+  <rule id="103250" level="3">
+    <if_sid>101705</if_sid>
+    <field name="win.eventdata.user" type="pcre2">(?i)^NT AUTHORITY\\SYSTEM$</field>
+    <field name="win.eventdata.parentCommandLine" type="pcre2">(?i)\\svchost\.exe"?\s+-k\s+netsvcs\s+-p\s+-s\s+Schedule$</field>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)^"?C:\\Windows\\System32\\WindowsPowerShell\\v1\.0\\powershell\.exe"?\s+-NoProfile\s+-NonInteractive\s+-ExecutionPolicy\s+Bypass\s+-EncodedCommand\s+JgAgACcAQwA6AFwAUAByAG8AZwByAGEAbQAgAEYAaQBsAGUAcwBcAEMAbwByAHAASQBuAHYAZQBuAHQAbwByAHkAXABpAG4AdgAuAHAAcwAxACcA$</field>
+    <description>L3-02 (DE-2027-006): approved CORP-IT inventory agent (CHG-2027-026) on $(win.system.computer) - suppressed, level 3</description>
+    <group>l302_suppressed,</group>
+  </rule>
+
+  <!-- Any other encoded PowerShell started by Task Scheduler as SYSTEM: persistence that runs with the highest rights. -->
+  <rule id="103251" level="12">
+    <if_sid>101705</if_sid>
+    <field name="win.eventdata.user" type="pcre2">(?i)^NT AUTHORITY\\SYSTEM$</field>
+    <field name="win.eventdata.parentCommandLine" type="pcre2">(?i)\\svchost\.exe"?\s.*-s\s+Schedule\b</field>
+    <description>L3-02 (DE-2027-006): encoded PowerShell from a scheduled task as SYSTEM on $(win.system.computer) (not the approved inventory blob): $(win.eventdata.commandLine)</description>
+    <mitre>
+      <id>T1059.001</id>
+      <id>T1053.005</id>
+    </mitre>
+    <group>l302_conf_high,</group>
+  </rule>
+
+  <!-- Encoded PowerShell whose parent is the WMI provider host or the WinRM plug-in host: remote execution shape. -->
+  <rule id="103252" level="13">
+    <if_sid>101705</if_sid>
+    <field name="win.eventdata.parentImage" type="pcre2">(?i)\\(?:wmiprvse|wsmprovhost)\.exe$</field>
+    <description>L3-02 (DE-2027-006): encoded PowerShell started by $(win.eventdata.parentImage) (WMI/WinRM) on $(win.system.computer) as $(win.eventdata.user): $(win.eventdata.commandLine)</description>
+    <mitre>
+      <id>T1059.001</id>
+      <id>T1047</id>
+    </mitre>
+    <group>l302_conf_high,</group>
+  </rule>
+
+</group>
+
+<!-- Integrity of the file that the approved blob launches. Needs the FIM block of L3-02-agent-conf-additions.xml in the
+     agent group "windows". Any change outside a CORP-IT change window is a finding: an attacker who can write here
+     inherits the allowlist. -->
+<group name="local,l302,windows,syscheck,l302_conf_high,">
+
+  <rule id="103260" level="12">
+    <if_sid>550, 554</if_sid>
+    <field name="file" type="pcre2">(?i)^c:\\program files\\corpinventory\\</field>
+    <description>L3-02 (DE-2027-006): file of the allowlisted inventory agent changed on $(agent.name): $(file)</description>
+    <mitre>
+      <id>T1036</id>
+    </mitre>
+  </rule>
+
+</group>
+
+<!-- ============================ Lifecycle: retirement (chapter 3.11) ============================ -->
+<!-- L3-01 103110 "curl.exe with TLS validation disabled" fired once per execution (96 alerts a day per beaconing host)
+     and is superseded by 103111 (Task Scheduler runs a script from a writable folder) and the beacon analytic 103120.
+     Retired 2027-04-09, decision ENG-2027-044. The L3-01 file is not edited: this tombstone overwrites the rule with a
+     condition that can never be true, so it can neither alert nor shadow a sibling. Remove the tombstone and the
+     original together in the next L3-01 file revision.
+     overwrite="yes" keeps the original parents (if_sid is ignored when overwriting); whether all original <field>
+     tags are replaced was NOT verified (chapter 10.4): logtest a curl -k event after deploying. -->
+<group name="local,l302,l302_retired,">
+
+  <rule id="103110" level="0" overwrite="yes">
+    <if_sid>61603, 61618</if_sid>
+    <field name="win.eventdata.commandLine">^L302-RETIRED-NEVER-MATCHES$</field>
+    <description>L3-01 (H-2027-002): RETIRED by L3-02 on 2027-04-09 (ENG-2027-044), superseded by 103111 and 103120</description>
+  </rule>
+
+</group>

@@ -1,0 +1,74 @@
+<!--
+  PRO-01 : Packaging the service
+  Acceptance-test canary rules for a Wazuh deployment project (SOW annex B, chapter section 3.8).
+
+  Same idea as L1-03-wazuh-rules.xml (101300-101302), but with neutral markers that can be used at a client:
+    PRO01-ACCEPT-<engagement>-<host>-<yyyyMMddTHHmmssZ>   in a cmd.exe command line (PRO-01-Invoke-AcceptanceCanary.ps1)
+    pro01.accept                                           non-existent account, failed network logon to the host itself
+    pro01accept                                            non-existent Linux user, ssh to 127.0.0.1
+  Change the marker prefix per client only if the client asks; then change the regex below in the same commit.
+
+  Rule ID range used by PRO-01: 109100-109199.
+  Level 3 + group "pro01_acceptance": indexed (log_alert_level 3, L1-02 section 2.6) but quiet in the triage queue.
+  Analysts hide them with:  not rule.groups:pro01_acceptance
+  Deconfliction rule of thumb (chapter section 2.6): these rules only LABEL the known canary events.
+  Never write a rule that lowers the level of "everything from the tester's IP"; a real attacker on that IP
+  would become invisible.
+
+  Install on the Wazuh manager, root (lab: 10.10.10.50):
+    cp PRO-01-wazuh-acceptance-rules.xml /var/ossec/etc/rules/
+    chown wazuh:wazuh /var/ossec/etc/rules/PRO-01-wazuh-acceptance-rules.xml
+    chmod 660 /var/ossec/etc/rules/PRO-01-wazuh-acceptance-rules.xml
+    /var/ossec/bin/wazuh-analysisd -t && systemctl restart wazuh-manager
+  At a client: install through the client's change process, and remove or keep them after acceptance
+  as agreed in the handover (keeping them gives the client a working health check, chapter section 2.11).
+
+  Built against the Wazuh 4.14.11 ruleset. Built-in parents (re-check after every upgrade):
+    61603, 61618              Sysmon event 1 (same parents as L1-02 101220 and L1-03 101300)
+    authentication_failed     group carried by the Windows 4625 rules (e.g. 60122), as in L1-03 101301
+    windows (group)           parent of 109103; NOT verified which built-in rule decodes 4688 first (section 10.4)
+    5710                      sshd: attempt to login using a non-existent user
+  Shadowing risk: a built-in child of the same parent can match first. Test each canary with
+  /var/ossec/bin/wazuh-logtest -v, or the logtest API with log_format eventchannel for Windows events.
+
+  ATT&CK: no mapping on purpose. These events are tests, not attacker behavior. ATT&CK version of the book: v20.1.
+-->
+
+<group name="local,pro01,pro01_acceptance,lab_health,">
+
+  <!-- Sysmon event 1 with the acceptance marker.
+       Proves: Sysmon installed and running, channel collected by the agent group, rule tree reaches sysmon_event1. -->
+  <rule id="109100" level="3">
+    <if_sid>61603, 61618</if_sid>
+    <field name="win.eventdata.commandLine" type="pcre2">PRO01-ACCEPT-[A-Za-z0-9-]+-\d{8}T\d{6}Z</field>
+    <description>PRO-01 acceptance: Sysmon process creation with marker on $(win.system.computer)</description>
+  </rule>
+
+  <!-- 4625 for the non-existent account pro01.accept.
+       Proves: Security channel collected. Does NOT prove the audit GPO (4625 is logged with default audit too). -->
+  <rule id="109101" level="3">
+    <if_group>authentication_failed</if_group>
+    <field name="win.system.eventID">^4625$</field>
+    <field name="win.eventdata.targetUserName" type="pcre2">(?i)^pro01\.accept$</field>
+    <description>PRO-01 acceptance: failed logon for pro01.accept on $(win.system.computer)</description>
+  </rule>
+
+  <!-- sshd "Invalid user pro01accept from 127.0.0.1".
+       Proves: auth/journald collection on a Linux agent. -->
+  <rule id="109102" level="3">
+    <if_sid>5710</if_sid>
+    <match>pro01accept</match>
+    <description>PRO-01 acceptance: SSH invalid user pro01accept on $(hostname)</description>
+  </rule>
+
+  <!-- 4688 with the same marker.
+       Proves what 109101 cannot: "Audit Process Creation" AND "Include command line in process creation events"
+       are applied on the host (L1-03 finding A). If 109100 passes and 109103 fails, the audit GPO did not apply. -->
+  <rule id="109103" level="3">
+    <if_group>windows</if_group>
+    <field name="win.system.eventID">^4688$</field>
+    <field name="win.eventdata.commandLine" type="pcre2">PRO01-ACCEPT-[A-Za-z0-9-]+-\d{8}T\d{6}Z</field>
+    <description>PRO-01 acceptance: 4688 with command line marker on $(win.system.computer)</description>
+  </rule>
+
+</group>

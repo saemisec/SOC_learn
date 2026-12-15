@@ -1,0 +1,110 @@
+<!--
+  L1-03 : Building the SOC lab
+  Canary and lab-boundary rules for the health checklist (chapter sections 2.11 and 3.14).
+
+  Rule ID range used by L1-03: 101300-101399 (L1-02 uses 101200-101299).
+  Every canary rule has level 3 and the group "l103_canary":
+    - level 3 = written to alerts.json and indexed (log_alert_level 3, L1-02 section 2.6), so the health
+      check can find it, but low enough not to crowd the triage queue.
+    - analysts can hide all canaries with:  not rule.groups:l103_canary
+  The canary markers are fixed strings that no normal activity produces:
+    L103-CANARY-<host>-<time>   in a cmd.exe command line   (L1-03-Invoke-LabCanary.ps1)
+    l103.canary                 non-existent domain account (failed network logon to the host itself)
+    l103canary                  non-existent Linux user     (ssh to 127.0.0.1)
+    TCP port 65001              no service listens there anywhere in the lab
+
+  Install on the Wazuh manager (10.10.10.50), root:
+    cp L1-03-wazuh-rules.xml /var/ossec/etc/rules/
+    chown wazuh:wazuh /var/ossec/etc/rules/L1-03-wazuh-rules.xml && chmod 660 /var/ossec/etc/rules/L1-03-wazuh-rules.xml
+    /var/ossec/bin/wazuh-analysisd -t && systemctl restart wazuh-manager
+  Requires L1-02-wazuh-decoders.xml and L1-02-wazuh-rules.xml (parents 101201 and the MikroTik decoder).
+
+  Built against the Wazuh 4.14.11 ruleset. Built-in parents used (re-check after every upgrade):
+    61603, 61618  Sysmon event 1 (same parents as L1-02 rules 101220/101221)
+    authentication_failed group   Windows 4625 rules (e.g. 60122) carry this group
+    5710          sshd: attempt to login using a non-existent user
+    87701         pf/OPNsense block (child of 87700, has no_log; see L1-02 scenario)
+  Shadowing risk (L1-02 section 2.6): if a built-in child of the same parent matches the canary event
+  first, these rules are never evaluated. Test every canary line with:  /var/ossec/bin/wazuh-logtest -v
+  (eventchannel events: use the logtest API with log_format eventchannel, as in L1-02 section 3.7.4).
+
+  ATT&CK version for <mitre> IDs: v20.1. T1685 = Disable or Modify Tools (tactic TA0112 Defense Impairment).
+-->
+
+<!-- ============================ Host canaries ============================ -->
+<group name="local,l103,l103_canary,lab_health,">
+
+  <!-- Sysmon event 1 with the canary marker. Proves: Sysmon installed, channel in agent.conf (group windows),
+       agent shipping, rule tree reaching sysmon_event1. -->
+  <rule id="101300" level="3">
+    <if_sid>61603, 61618</if_sid>
+    <field name="win.eventdata.commandLine" type="pcre2">L103-CANARY-[A-Za-z0-9-]+-\d{8}T\d{6}Z</field>
+    <description>L1-03 canary: Sysmon process creation with marker on $(win.system.computer)</description>
+  </rule>
+
+  <!-- 4625 for the non-existent account l103.canary. Proves: Security channel shipping and Windows rules.
+       Does NOT prove that the domain audit GPO applied: 4625 is logged with the default audit policy too
+       (chapter section 4, finding A). -->
+  <rule id="101301" level="3">
+    <if_group>authentication_failed</if_group>
+    <field name="win.system.eventID">^4625$</field>
+    <field name="win.eventdata.targetUserName" type="pcre2">(?i)^l103\.canary$</field>
+    <description>L1-03 canary: failed logon for l103.canary on $(win.system.computer)</description>
+  </rule>
+
+  <!-- sshd "Invalid user l103canary from 127.0.0.1". Proves: journald/auth collection on SRV-LNX01. -->
+  <rule id="101302" level="3">
+    <if_sid>5710</if_sid>
+    <match>l103canary</match>
+    <description>L1-03 canary: SSH invalid user l103canary on $(hostname)</description>
+  </rule>
+
+</group>
+
+<!-- ============================ Network canaries ============================ -->
+<group name="local,l103,l103_canary,lab_health,firewall,">
+
+  <!-- FW01 blocked a LAN host on TCP 65001. Proves: FW01 default deny logs, syslog to Wazuh, pf decoder.
+       If this canary FAILS while 101230 (attacker) passes, suspect that the BUILD WINDOW rule on FW01
+       is enabled again (exam question 19). -->
+  <rule id="101303" level="3">
+    <if_sid>87701</if_sid>
+    <srcip>10.10.10.0/24</srcip>
+    <dstport>65001</dstport>
+    <description>L1-03 canary: FW01 blocked $(srcip) -> $(dstip):65001</description>
+  </rule>
+
+  <!-- MikroTik ATK-SEG log line from the attacker to TCP 65001. Child of L1-02 rule 101201. -->
+  <rule id="101304" level="3">
+    <if_sid>101201</if_sid>
+    <dstport>65001</dstport>
+    <description>L1-03 canary: MikroTik saw attacker $(srcip) -> $(dstip):65001</description>
+  </rule>
+
+</group>
+
+<!-- ============================ Lab boundary ============================ -->
+<!-- Lines produced by the drop rules of L1-03-mikrotik-lab-base.rsc. The L1-02 decoder "mikrotik-fw" does not
+     extract the log prefix, so the rules match it in the full log. Both lines are children of 101201
+     (forward from 10.10.99.0/24) because 101201 would otherwise win as the first matching child of 101200.
+     Note: L1-02 rule 101202 correlates on 101201 with if_matched_sid. Whether an event whose final rule is a
+     child of 101201 still counts for that correlation is not verified (chapter section 10.4). -->
+<group name="local,l103,lab_boundary,firewall,">
+
+  <rule id="101305" level="10">
+    <if_sid>101201</if_sid>
+    <match>ATK-ESCAPE </match>
+    <description>L1-03: attacker segment host $(srcip) tried to leave the lab -> $(dstip):$(dstport) (dropped)</description>
+    <!-- no ATT&CK mapping on purpose: the line shows egress, not the intent (update, C2 test, DNS, mistake) -->
+  </rule>
+
+  <rule id="101306" level="8">
+    <if_sid>101201</if_sid>
+    <match>ATK-TOOLS </match>
+    <description>L1-03: attacker segment host $(srcip) tried to reach SOC tooling $(dstip):$(dstport) (dropped)</description>
+    <mitre>
+      <id>T1685</id>
+    </mitre>
+  </rule>
+
+</group>

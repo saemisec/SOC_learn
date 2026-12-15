@@ -1,0 +1,59 @@
+# BASE-05 : Traffic analysis for security
+# Suricata rules for the lab beacon (BASE-05-Start-LabBeacon.ps1 on WS02 -> 10.10.99.5) and for the
+# generic signals the chapter teaches: PowerShell User-Agent, self-signed TLS, SNI on a raw lab domain.
+#
+# Written against the Suricata 8.0 rule documentation (keywords tls.sni, tls.cert_subject,
+# tls.cert_issuer, http.user_agent, dns.query, ja4.hash, requires). Checked Dec 2026.
+# The lab baseline is Security Onion 2.4, which shipped Suricata 8.0.x in its last 2.4 releases
+# (2.4.201 upgraded Suricata to 8.0.3). On Suricata 7 every rule below except 1050007 works unchanged.
+#
+# Where : Security Onion sensor (10.10.10.60), or "suricata -r <pcap> -S BASE-05-suricata.rules -l <dir>"
+#         on any analysis host for offline testing (fastest way to test them against the sample PCAP).
+# Load  : Security Onion manages local rules in its web UI (Detections). The exact menu depends on the
+#         version; check the Security Onion documentation for yours.
+# SIDs  : 1050001-1050019 reserved for BASE-05 (1000000-1999999 is the local-use range; BASE-02 used 10200xx).
+#
+# NOT TESTED by the author (no Suricata available where this was written). Test offline:
+#   suricata -T -S BASE-05-suricata.rules -c /etc/suricata/suricata.yaml          # syntax
+#   suricata -r BASE-05-sample-beacon.pcap -S BASE-05-suricata.rules -l /tmp/s5 -k none
+#   jq -r 'select(.event_type=="alert") | [.timestamp,.src_ip,.dest_ip,.alert.signature_id,.alert.signature] | @tsv' /tmp/s5/eve.json | sort | uniq -c
+# -k none: the synthetic PCAP has correct checksums, but real captures from a SPAN often do not
+# (checksum offload); without -k none Suricata may silently ignore those packets.
+
+# ---- 1. lab-specific indicators (exact; noisy only if the lab domain is used for something else) ----
+
+alert dns $HOME_NET any -> any 53 (msg:"BASE-05 LAB DNS query for beacon test domain cdn-metrics-sync.test"; dns.query; content:"cdn-metrics-sync.test"; nocase; endswith; classtype:trojan-activity; sid:1050001; rev:1;)
+
+alert tls $HOME_NET any -> any any (msg:"BASE-05 LAB TLS SNI cdn-metrics-sync.test"; flow:established,to_server; tls.sni; content:"cdn-metrics-sync.test"; nocase; endswith; classtype:trojan-activity; sid:1050002; rev:1;)
+
+alert http $HOME_NET any -> any any (msg:"BASE-05 LAB stager request /update/kb-check.ps1"; flow:established,to_server; http.method; content:"GET"; http.uri; content:"/update/kb-check.ps1"; endswith; classtype:trojan-activity; sid:1050003; rev:1;)
+
+# ---- 2. generic signals (tune per environment; expect false positives, read section 5 of the chapter) ----
+
+# Windows PowerShell 5.1 Invoke-WebRequest / Invoke-RestMethod default User-Agent.
+# Legitimate admin scripts and some management tools produce it too. Useful as a hunting rule, not as a page.
+alert http $HOME_NET any -> any any (msg:"BASE-05 Windows PowerShell default User-Agent in outbound HTTP"; flow:established,to_server; http.user_agent; content:"WindowsPowerShell/"; classtype:policy-violation; sid:1050004; rev:1;)
+
+# Script file fetched over plain HTTP. Many installers do this; the combination with 1050004 matters more.
+alert http $HOME_NET any -> any any (msg:"BASE-05 PowerShell script downloaded over plain HTTP (.ps1)"; flow:established,to_server; http.uri; content:".ps1"; nocase; endswith; classtype:policy-violation; sid:1050005; rev:1;)
+
+# Self-signed certificate whose subject is a bare CN equal to the lab domain. Suricata cannot compare
+# subject and issuer directly, so the lab rule pins both strings. For a generic "self-signed" view use
+# Zeek x509.log / ssl.log (subject == issuer) or the tshark view in section 3.7 of the chapter.
+alert tls any any -> $HOME_NET any (msg:"BASE-05 LAB self-signed certificate CN=cdn-metrics-sync.test"; flow:established,to_client; tls.cert_subject; content:"CN=cdn-metrics-sync.test"; tls.cert_issuer; content:"CN=cdn-metrics-sync.test"; classtype:trojan-activity; sid:1050006; rev:1;)
+
+# ---- 3. JA4 pinning (Suricata 8). Fill in the hash from YOUR capture, then remove the leading "#". ----
+# Get the value in the lab:  tshark -n -r cap.pcap -Y 'tls.handshake.extensions_server_name == "cdn-metrics-sync.test"' -T fields -e tls.handshake.ja4 | sort | uniq -c
+# A JA4 identifies a client TLS library + configuration, not malware. PowerShell 5.1 on every Windows 11
+# host in the domain shares it. Combine it with a destination condition, never use it alone.
+# "requires: feature ja4;" skips the rule cleanly on builds without JA4 support (Suricata docs, 8.0).
+#alert tls $HOME_NET any -> 10.10.99.0/24 any (msg:"BASE-05 LAB JA4 of PowerShell 5.1 TLS 1.2 client to attacker segment"; requires: feature ja4; flow:established,to_server; ja4.hash; content:"<paste-ja4-here>"; classtype:trojan-activity; sid:1050007; rev:1;)
+
+# ---- 3b. generic: SNI in the reserved .test TLD (RFC 6761). Added in section 10 (addition 5); also the
+#      answer to exam question 13. .test never exists on the internet, so any outbound TLS that names it is a
+#      lab, a misconfiguration or a tool with a hard-coded test name. In production, extend the idea with a
+#      list of TLDs your organisation never uses (check your own DNS statistics first; do not copy lists).
+alert tls $HOME_NET any -> any any (msg:"BASE-05 TLS SNI in reserved .test TLD"; flow:established,to_server; tls.sni; content:".test"; nocase; endswith; classtype:policy-violation; sid:1050010; rev:1;)
+
+# ---- 4. destination-based (cheap, very reliable in this lab, useless on the internet) ----
+alert tcp $HOME_NET any -> 10.10.99.0/24 [80,443] (msg:"BASE-05 LAB new web connection from corp LAN to isolated attacker segment"; flow:to_server; flags:S,CE; threshold:type limit, track by_src, count 1, seconds 3600; classtype:trojan-activity; sid:1050008; rev:1;)

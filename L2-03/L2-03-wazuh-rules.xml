@@ -1,0 +1,177 @@
+<!--
+  L2-03 : Memory forensics
+  Detection rules that come out of the injection case INC-2027-003 (chapter sections 3, 4 and 8).
+
+  The idea: memory forensics proves injection after the fact. These rules try to catch the SAME behaviour
+  live, from Sysmon, so the analyst gets to the memory image sooner (or never needs it).
+
+  Four behaviours, mapped to what the memory image showed:
+    1. CreateRemoteThread (Sysmon event 8): one process starts a thread in another. The INC-2027-003 signal
+       (updater.exe -> notepad.exe). A remote thread whose StartModule is empty starts in raw memory, not in
+       any loaded module -> classic injection. (malfind later showed the RWX/MZ region.)
+    2. Network connect (Sysmon event 3) from a process that should never do network I/O (notepad.exe,
+       calc.exe, mspaint.exe, ...). notepad -> 10.10.99.5:443 was the beacon; netscan proved the owner.
+    3. Suspicious ProcessAccess (Sysmon event 10): a process opens another with rights typical of injection
+       (VM_WRITE|VM_OPERATION|CREATE_THREAD). Noisy; kept at a lower level and scoped.
+    4. Process Tampering (Sysmon event 25): hollowing / herpaderping, where the running image no longer
+       matches the file. (Not in INC-2027-003, which was PE injection, but the same investigation.)
+    5. Execution from a user Temp/AppData path (Sysmon event 1): the updater.exe dropper. Low level, context.
+
+  Rule ID range used by L2-03: 102300-102399.
+  (BASE chapters: 100xxx. L1 chapters: 101200-101799. L2-01: 102100-102199. L2-02: 102200-102299.
+   L3-08: 103800-103899.)
+
+  Install on the Wazuh manager (10.10.10.50), root:
+    cp L2-03-wazuh-rules.xml /var/ossec/etc/rules/
+    chown wazuh:wazuh /var/ossec/etc/rules/L2-03-wazuh-rules.xml && chmod 660 /var/ossec/etc/rules/L2-03-wazuh-rules.xml
+    /var/ossec/bin/wazuh-analysisd -t && systemctl restart wazuh-manager
+
+  Built against the Wazuh 4.14.11 ruleset. Built-in Sysmon parents used. These follow the pattern recorded
+  in L1-07 / L2-02 ("Sysmon event N -> rule 61602+N"):
+     61603  Sysmon event 1  (process creation)                     0595-win-sysmon_rules.xml   VERIFIED (BASE-01)
+     61605  Sysmon event 3  (network connection)                   0595. INFERRED from 61602+N.
+     61610  Sysmon event 8  (CreateRemoteThread)                   0595. INFERRED from 61602+N.
+     61612  Sysmon event 10 (process access)                       0595. INFERRED from 61602+N.
+     61627  Sysmon event 25 (process tampering)                    0595. INFERRED from 61602+N.
+  Only 61603 is verified. Before relying on 102300/102310/102320/102340, OPEN 0595-win-sysmon_rules.xml on
+  the manager, confirm the real parent IDs, and TEST each with the logtest API (log_format eventchannel,
+  L1-02 section 3.7.4). If a built-in rule matches first (shadowing, L1-02 section 2.6), add its ID to
+  <if_sid>. Chapter section 10.4 lists these parents as unverified.
+
+  Field names: win.eventdata.* with a lower-case first letter (L1-02).
+    Sysmon 1 : image, commandLine, parentImage, user, originalFileName
+    Sysmon 3 : image, destinationIp, destinationPort, destinationIsIpv6
+    Sysmon 8 : sourceImage, targetImage, startModule, startFunction, newThreadId
+    Sysmon 10: sourceImage, targetImage, grantedAccess, callTrace
+    Sysmon 25: image, type
+
+  Requires on WS01, WS02, DC01: Sysmon (L1-03). Events 8, 10, 25 depend on the sysmon-modular config
+  actually enabling them; if the config filters them out, the event is never written and these rules stay
+  silent (chapter section 10.4).
+
+  ATT&CK version for <mitre> IDs: v20.1 (T1055 Process Injection; tactics Stealth TA0005 and
+  Privilege Escalation TA0004).
+  NOT TESTED on a live manager. The first run in the lab is the real test.
+-->
+
+<!-- ===================== 1. CreateRemoteThread (Sysmon event 8) ===================== -->
+<group name="local,l203,windows,sysmon,process_injection,">
+
+  <!-- Any CreateRemoteThread where source and target are different images. Baseline a few legit cross-process
+       thread creators in your environment (some AV/EDR, csrss) with a negate on sourceImage before raising. -->
+  <rule id="102300" level="10">
+    <if_sid>61610</if_sid>
+    <field name="win.eventdata.sourceImage" type="pcre2">(?i)\.exe$</field>
+    <field name="win.eventdata.targetImage" type="pcre2">(?i)\.exe$</field>
+    <description>L2-03: remote thread created by $(win.eventdata.sourceImage) in $(win.eventdata.targetImage) on $(win.system.computer)</description>
+    <mitre>
+      <id>T1055</id>
+    </mitre>
+  </rule>
+
+  <!-- Stronger: the remote thread has no StartModule, i.e. it begins in a memory region not backed by any
+       loaded module. This is the INC-2027-003 signature (updater.exe -> notepad.exe). -->
+  <rule id="102301" level="13">
+    <if_sid>102300</if_sid>
+    <field name="win.eventdata.startModule" type="pcre2">(?i)^(-|)$</field>
+    <description>L2-03: injected remote thread (empty StartModule) by $(win.eventdata.sourceImage) into $(win.eventdata.targetImage): likely code injection</description>
+    <mitre>
+      <id>T1055</id>
+      <id>T1055.002</id>
+    </mitre>
+  </rule>
+
+</group>
+
+<!-- ===================== 2. Network from a process that should not do network I/O (Sysmon event 3) ===================== -->
+<group name="local,l203,windows,sysmon,c2,">
+
+  <!-- notepad.exe, calc.exe, mspaint.exe and friends have no reason to open a socket. A network connect from
+       one of them is a strong injection/beacon tell. In INC-2027-003: notepad.exe -> 10.10.99.5:443.
+       Extend the list to match your baseline; never add a real network client here. -->
+  <rule id="102310" level="12">
+    <if_sid>61605</if_sid>
+    <field name="win.eventdata.image" type="pcre2">(?i)\\(notepad|calc|mspaint|write|charmap|eudcedit|notepad\+\+|wordpad)\.exe$</field>
+    <description>L2-03: network connection from $(win.eventdata.image) to $(win.eventdata.destinationIp):$(win.eventdata.destinationPort) on $(win.system.computer): process should not do network I/O</description>
+    <mitre>
+      <id>T1055</id>
+      <id>T1071.001</id>
+    </mitre>
+  </rule>
+
+  <!-- Same, but destination is the attacker segment: in the lab this is near-certain. -->
+  <rule id="102311" level="13">
+    <if_sid>102310</if_sid>
+    <field name="win.eventdata.destinationIp" type="pcre2">^10\.10\.99\.</field>
+    <description>L2-03: $(win.eventdata.image) beaconing to the attacker segment $(win.eventdata.destinationIp):$(win.eventdata.destinationPort)</description>
+    <mitre>
+      <id>T1055</id>
+      <id>T1071.001</id>
+    </mitre>
+  </rule>
+
+</group>
+
+<!-- ===================== 3. Suspicious ProcessAccess (Sysmon event 10) ===================== -->
+<group name="local,l203,windows,sysmon,process_injection,">
+
+  <!-- A process opens another with access rights used to write memory and create a thread:
+       PROCESS_VM_WRITE (0x20) | PROCESS_VM_OPERATION (0x8) | PROCESS_CREATE_THREAD (0x2).
+       Full-access masks like 0x1F3FFF / 0x1FFFFF / 0x1410 / 0x143A are common in injection and credential
+       access. This is NOISY (EDR, AV, debuggers match it): keep it lower and tune by sourceImage.
+       The pcre2 below matches a few well-known injection masks; adjust to your telemetry. -->
+  <rule id="102320" level="8">
+    <if_sid>61612</if_sid>
+    <field name="win.eventdata.grantedAccess" type="pcre2">(?i)^0x(1f3fff|1fffff|143a|1410|1438|1f1fff)$</field>
+    <field name="win.eventdata.targetImage" type="pcre2">(?i)\.exe$</field>
+    <description>L2-03: $(win.eventdata.sourceImage) opened $(win.eventdata.targetImage) with GrantedAccess $(win.eventdata.grantedAccess) on $(win.system.computer)</description>
+    <mitre>
+      <id>T1055</id>
+    </mitre>
+  </rule>
+
+</group>
+
+<!-- ===================== 4. Process Tampering: hollowing / herpaderping (Sysmon event 25) ===================== -->
+<group name="local,l203,windows,sysmon,process_injection,">
+
+  <rule id="102330" level="13">
+    <if_sid>61627</if_sid>
+    <description>L2-03: process tampering ($(win.eventdata.type)) on $(win.eventdata.image) on $(win.system.computer): possible hollowing/herpaderping</description>
+    <mitre>
+      <id>T1055</id>
+      <id>T1055.012</id>
+    </mitre>
+  </rule>
+
+</group>
+
+<!-- ===================== 5. Execution from a user Temp / AppData path (Sysmon event 1) ===================== -->
+<group name="local,l203,windows,sysmon,execution,">
+
+  <!-- The updater.exe dropper ran from %TEMP%. Low level on its own (installers, updaters use Temp too);
+       it is context for the injection alerts above, and a hunt pivot. -->
+  <rule id="102340" level="6">
+    <if_sid>61603</if_sid>
+    <field name="win.eventdata.image" type="pcre2">(?i)\\users\\[^\\]+\\appdata\\local\\temp\\[^\\]+\.exe$</field>
+    <description>L2-03: execution from a user Temp path: $(win.eventdata.image) (user $(win.eventdata.user), parent $(win.eventdata.parentImage))</description>
+    <mitre>
+      <id>T1055</id>
+    </mitre>
+  </rule>
+
+  <!-- Correlation: an injected remote thread (102301) on a host where a Temp-path execution (102340) was
+       seen within the last 120s is the whole INC-2027-003 chain in two events. The injected-thread event
+       is the trigger; 102340 is looked up in history. timeframe is a starting point; tune in your lab. -->
+  <rule id="102341" level="14" timeframe="120">
+    <if_sid>102301</if_sid>
+    <if_matched_sid>102340</if_matched_sid>
+    <same_field>win.system.computer</same_field>
+    <description>L2-03: injection chain on $(win.system.computer): Temp-path execution followed by injected remote thread within 120s</description>
+    <mitre>
+      <id>T1055</id>
+      <id>T1055.002</id>
+    </mitre>
+  </rule>
+
+</group>

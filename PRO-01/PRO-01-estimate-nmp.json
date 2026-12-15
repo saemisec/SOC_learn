@@ -1,0 +1,37 @@
+{
+  "client": "NMP (fictional, chapter PRO-01 scenario)",
+  "currency": "U",
+  "day_rate": 100,
+  "pm_overhead": 0.15,
+  "contingency_fixed": 0.20,
+  "retention_days": 90,
+  "replicas": 0,
+  "headroom": 0.30,
+  "assets": {
+    "workstations": 142,
+    "servers_windows": 11,
+    "servers_linux": 4,
+    "network_devices": 4
+  },
+  "wbs": [
+    {"phase": "P0 log readiness assessment", "task": "kickoff and interviews", "low": 0.5, "likely": 1, "high": 1.5},
+    {"phase": "P0 log readiness assessment", "task": "config review: audit policy, log sizes, firewall logging", "low": 1.5, "likely": 2, "high": 3},
+    {"phase": "P0 log readiness assessment", "task": "sampling and gap analysis", "low": 0.5, "likely": 1, "high": 1.5},
+    {"phase": "P0 log readiness assessment", "task": "report and readout", "low": 1, "likely": 1.5, "high": 2},
+
+    {"phase": "P1 design", "task": "architecture, sizing, agent groups, retention, firewall change list", "low": 1.5, "likely": 2, "high": 3},
+    {"phase": "P2 build", "task": "indexer, server, dashboard, certificates, hardening, backup, ISM", "low": 2, "likely": 3, "high": 4},
+    {"phase": "P3 pilot", "task": "10 agents, Sysmon pilot, syslog, volume measurement, first tuning", "low": 2, "likely": 3, "high": 5},
+    {"phase": "P4 rollout support", "task": "GPO waves for agents and Sysmon, client IT executes", "low": 2, "likely": 3, "high": 5, "owner": "client IT + consultant"},
+    {"phase": "P5 use cases and tuning", "task": "20 baseline use cases, 2 weeks of noise tuning", "low": 4, "likely": 5, "high": 8},
+    {"phase": "P6 acceptance and handover", "task": "acceptance test, as-built, runbooks, 1 day training", "low": 2.5, "likely": 3, "high": 4}
+  ],
+  "options": [
+    {"name": "A1 assessment only", "phases": ["P0 log readiness assessment"]},
+    {"name": "A2 deployment after assessment", "phases": ["P1 design", "P2 build", "P3 pilot", "P4 rollout support", "P5 use cases and tuning", "P6 acceptance and handover"]}
+  ],
+  "retainers": [
+    {"name": "SIEM care (health check, tuning, monthly review; NOT monitoring)", "pd_per_period": 2, "period": "month", "unused": "expire at month end"},
+    {"name": "IR retainer, business hours, partner for large incidents", "pd_per_period": 6, "period": "quarter", "unused": "convert to a tabletop or health check in the last month"}
+  ]
+}

@@ -1,0 +1,23 @@
+# L3-07 : systemd service for the phishing intake glue on SHUF01 (chapter section 4.3, step 2).
+# Install:  cp L3-07-l307-phish-intake.service /etc/systemd/system/l307-phish-intake.service
+#           cp L3-07-l307-phish-intake.timer   /etc/systemd/system/l307-phish-intake.timer
+#           systemctl daemon-reload && systemctl enable --now l307-phish-intake.timer
+# Check:    systemctl list-timers l307-phish-intake.timer ; journalctl -u l307-phish-intake.service -n 20
+[Unit]
+Description=L3-07 user-reported phishing intake (report mailbox -> TheHive)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=l307
+Group=l307
+ExecStart=/opt/l307/venv/bin/python -I /opt/l307/L3-07-phish-intake.py --once
+TimeoutStartSec=170
+# hardening: the script reads untrusted mail; it needs only its config, vault, state and log paths
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/srv/l307/vault /var/lib/l307 /var/log/l307
+ReadOnlyPaths=/etc/l307 /opt/l307

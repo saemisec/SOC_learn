@@ -1,0 +1,36 @@
+{
+  "_comment": "L3-07 glue config. Copy to /var/ossec/etc/l307-soar.json on the Wazuh manager, root:wazuh 640. SENSITIVE: contains API keys. Never in Git with real keys.",
+  "thehive_url": "http://hive01.corp.internal:9000",
+  "thehive_ui_url": "http://hive01.corp.internal:9000",
+  "thehive_key": "REPLACE_WITH_SOAR_BOT_THEHIVE_KEY",
+  "cortex_url": "http://hive01.corp.internal:9001",
+  "cortex_key": "REPLACE_WITH_CORTEX_READ_KEY",
+  "cortex_id": "CORTEX01",
+  "shuffle_contain_hook": "https://shuf01.corp.internal:3443/api/v1/hooks/webhook_REPLACE_WITH_UUID",
+  "ca_file": "/var/ossec/etc/l307-shuf01.crt",
+  "verify_tls": true,
+  "timeout": 10,
+  "response_enabled": true,
+  "dedup_window_s": 3600,
+  "approval_ttl_s": 1800,
+  "max_spool_age_s": 86400,
+  "case_template": "L3-07 Endpoint containment",
+  "approval_task_title": "Containment approval",
+  "containment_rules": {
+    "101415": "isolate",
+    "103620": "isolate",
+    "103631": "isolate",
+    "103700": "isolate"
+  },
+  "protected_hosts": ["DC01", "wazuh", "so01", "EX01", "HIVE01", "SHUF01", "MISP01", "VR01", "ANL01", "SRV-LNX01"],
+  "isolation_allowed_regex": "^WS\\d{2}$",
+  "analyzers": {
+    "ip": ["AbuseIPDB_2_0", "MISP_2_1"],
+    "domain": ["MISP_2_1", "VirusTotal_GetReport_3_1", "RDAP_1_0"],
+    "fqdn": ["MISP_2_1", "VirusTotal_GetReport_3_1"],
+    "hash": ["MISP_2_1", "VirusTotal_GetReport_3_1"],
+    "url": ["Urlscan_io_Search_0_2_0", "MISP_2_1"]
+  },
+  "severity_by_level": [[13, 4], [10, 3], [7, 2], [0, 1]],
+  "internal_suffixes": ["corp.internal"]
+}

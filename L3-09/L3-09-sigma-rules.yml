@@ -1,0 +1,179 @@
+# L3-09 : Leading a major incident
+# Sigma versions of the L3-09 Wazuh rules that can be expressed as single-event Sigma rules.
+# Frequency rules (103901, 103903, 103933, 103914) and CDB lookups (103911-103913) are not portable as plain Sigma;
+# a Sigma correlation rule could express the bursts, but it was not written or tested here (chapter 10.4).
+# Format: Sigma specification 2.x, logsource categories of the SigmaHQ taxonomy. Converted and tested with the
+# pySigma pipeline of L3-02 (L3-02-pysigma-wazuh-pipeline.yml) - NOT run in the writing environment.
+# ATT&CK tags: v20.1.
+
+title: Ransom-Note-Like File Created
+id: 6b3f0c2e-9a41-4d7e-8f15-2c9e7a1d4b60
+status: experimental
+description: File whose name contains typical ransom-note words written outside installer and temp paths. Pair with a frequency condition in the backend; alone it is noisy.
+references:
+    - L3-09 chapter section 3.4, Wazuh rule 103900
+author: L3-09 handbook
+date: 2027-09-20
+tags:
+    - attack.impact
+    - attack.t1486
+logsource:
+    category: file_event
+    product: windows
+detection:
+    selection:
+        TargetFilename|contains:
+            - 'README'
+            - 'RESTORE'
+            - 'RECOVER'
+            - 'DECRYPT'
+            - 'HOW_TO'
+            - 'HOW-TO'
+        TargetFilename|endswith:
+            - '.txt'
+            - '.hta'
+            - '.html'
+    filter_installers:
+        TargetFilename|startswith:
+            - 'C:\Program Files\'
+            - 'C:\Program Files (x86)\'
+            - 'C:\Windows\WinSxS\'
+    filter_temp:
+        TargetFilename|contains: '\AppData\Local\Temp\'
+    condition: selection and not 1 of filter_*
+falsepositives:
+    - Software installers and source code trees with README files
+level: medium
+---
+title: Windows Recovery Disabled With Bcdedit
+id: 0d8e5a71-3c2b-4f9e-a6d4-91b7e2c35f08
+status: experimental
+description: bcdedit used to disable Windows recovery or to ignore boot failures, a common pre-encryption step.
+references:
+    - L3-09 chapter section 3.4, Wazuh rule 103930
+author: L3-09 handbook
+date: 2027-09-20
+tags:
+    - attack.impact
+    - attack.t1490
+logsource:
+    category: process_creation
+    product: windows
+detection:
+    selection_cli_recovery:
+        CommandLine|contains|all:
+            - 'bcdedit'
+            - 'recoveryenabled'
+            - 'no'
+    selection_cli_boot:
+        CommandLine|contains|all:
+            - 'bcdedit'
+            - 'bootstatuspolicy'
+            - 'ignoreallfailures'
+    condition: 1 of selection_*
+falsepositives:
+    - Imaging or kiosk build scripts (check the parent and the change calendar)
+level: high
+---
+title: Windows Server Backup Versions Deleted
+id: a49c7d13-6e0f-4b28-9d55-38f1c0e6a2b7
+status: experimental
+description: wbadmin delete backup removes Windows Server Backup versions. Complements the shadow copy deletion rule of L2-02.
+references:
+    - L3-09 chapter section 3.4, Wazuh rule 103931
+author: L3-09 handbook
+date: 2027-09-20
+tags:
+    - attack.impact
+    - attack.t1490
+logsource:
+    category: process_creation
+    product: windows
+detection:
+    selection:
+        CommandLine|contains|all:
+            - 'wbadmin'
+            - 'delete'
+            - 'backup'
+    condition: selection
+falsepositives:
+    - Backup retention scripts run by the backup administrator
+level: high
+---
+title: Process Started From NETLOGON Or SYSVOL
+id: 3f71e8b6-2d9a-4c05-b7e3-6a0f9d14c8e2
+status: experimental
+description: Executable image located on NETLOGON or SYSVOL. Typical of domain-wide deployment of a payload through a GPO scheduled task or logon script.
+references:
+    - L3-09 chapter section 4, Wazuh rule 103923
+author: L3-09 handbook
+date: 2027-09-20
+tags:
+    - attack.privilege-escalation
+    - attack.t1484.001
+logsource:
+    category: process_creation
+    product: windows
+detection:
+    selection_unc:
+        Image|contains:
+            - '\NETLOGON\'
+            - '\SYSVOL\'
+        Image|endswith:
+            - '.exe'
+            - '.scr'
+    condition: selection_unc
+falsepositives:
+    - Legacy software deployed from NETLOGON (inventory it, then allow-list by hash)
+level: high
+---
+title: Executable Written To SYSVOL
+id: c82a4f05-71d6-4e3b-a0c9-5d2e8b7f1a64
+status: experimental
+description: An executable or installer created under SYSVOL on a domain controller.
+references:
+    - L3-09 chapter section 4, Wazuh rule 103922
+author: L3-09 handbook
+date: 2027-09-20
+tags:
+    - attack.lateral-movement
+    - attack.t1570
+    - attack.t1484.001
+logsource:
+    category: file_event
+    product: windows
+detection:
+    selection:
+        TargetFilename|contains: '\SYSVOL\'
+        TargetFilename|endswith:
+            - '.exe'
+            - '.dll'
+            - '.msi'
+            - '.scr'
+    condition: selection
+falsepositives:
+    - Software deployment by GPO from SYSVOL (bad practice, but it exists)
+level: high
+---
+title: Group Policy Object Created
+id: 9e05b2d8-4a7c-4f61-8b3e-17c6d0a9f352
+status: experimental
+description: A new groupPolicyContainer object was created (Security 5137). Normal only inside a change.
+references:
+    - L3-09 chapter section 4, Wazuh rule 103920
+author: L3-09 handbook
+date: 2027-09-20
+tags:
+    - attack.privilege-escalation
+    - attack.t1484.001
+logsource:
+    product: windows
+    service: security
+detection:
+    selection:
+        EventID: 5137
+        ObjectClass: 'groupPolicyContainer'
+    condition: selection
+falsepositives:
+    - Planned GPO changes (correlate with the change calendar)
+level: medium

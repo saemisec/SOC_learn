@@ -1,0 +1,80 @@
+<!--
+  BASE-05 : Traffic analysis for security
+  Custom Wazuh rules: host-side view of the lab beacon (Sysmon 3 and 22 from WS02).
+
+  Install on the Wazuh manager (10.10.10.50):
+    cp BASE-05-wazuh-rules.xml /var/ossec/etc/rules/
+    chown wazuh:wazuh /var/ossec/etc/rules/BASE-05-wazuh-rules.xml && chmod 660 /var/ossec/etc/rules/BASE-05-wazuh-rules.xml
+    /var/ossec/bin/wazuh-analysisd -t && systemctl restart wazuh-manager
+
+  Written for Wazuh 4.14.x (the lab baseline used in BASE-01 to BASE-04).
+  Parent groups used: sysmon_event3 (Sysmon network connection) and sysmon_event_22 (Sysmon DNS query),
+  from 0595-win-sysmon_rules.xml. I did not re-check the exact group names for 4.14 while writing this file.
+  Verify before loading:
+    grep -n 'sysmon_event3\|sysmon_event_22\|sysmon_event22' /var/ossec/ruleset/rules/0595-win-sysmon_rules.xml
+  If the 22 group is named differently in your version, change the if_group in rule 100500.
+  Test with wazuh-logtest using one real event from WS02 (Discover > the event > JSON > full_log).
+
+  Field names: Wazuh decodes Sysmon EventData with a lower-case first letter:
+    win.eventdata.queryName, win.eventdata.image, win.eventdata.destinationIp, win.eventdata.destinationPort
+
+  Rule ID range used by BASE-05: 100500-100549.
+  NOT TESTED by the author on a live manager.
+-->
+
+<group name="local,base05,windows,sysmon,c2,">
+
+  <!-- Sysmon 22: DNS query for the lab beacon domain (exact lab indicator) -->
+  <rule id="100500" level="12">
+    <if_group>sysmon_event_22</if_group>
+    <field name="win.eventdata.queryName" type="pcre2">(?i)(^|\.)cdn-metrics-sync\.test$</field>
+    <description>BASE-05 LAB: $(win.eventdata.image) resolved beacon test domain $(win.eventdata.queryName) (user $(win.eventdata.user))</description>
+    <mitre>
+      <id>T1071.001</id>
+    </mitre>
+  </rule>
+
+  <!-- Sysmon 3: powershell.exe / pwsh.exe outbound to web ports. Level 3: visibility for hunting and
+       the parent of the frequency rule below. Do not raise it: admin scripts do this all day. -->
+  <rule id="100510" level="3">
+    <if_group>sysmon_event3</if_group>
+    <field name="win.eventdata.image" type="pcre2">(?i)\\(powershell|pwsh)\.exe$</field>
+    <field name="win.eventdata.initiated">^true$</field>
+    <field name="win.eventdata.destinationPort">^(80|443)$</field>
+    <description>BASE-05: $(win.eventdata.image) connected to $(win.eventdata.destinationIp):$(win.eventdata.destinationPort)</description>
+    <mitre>
+      <id>T1059.001</id>
+      <id>T1071.001</id>
+    </mitre>
+    <group>base05_ps_web,</group>
+  </rule>
+
+  <!-- the same, into the isolated attacker segment: always wrong in this lab -->
+  <rule id="100511" level="10">
+    <if_sid>100510</if_sid>
+    <field name="win.eventdata.destinationIp" type="pcre2">^10\.10\.99\.\d{1,3}$</field>
+    <description>BASE-05 LAB: PowerShell web connection from corp LAN to attacker segment $(win.eventdata.destinationIp)</description>
+    <mitre>
+      <id>T1071.001</id>
+    </mitre>
+    <group>base05_ps_web,</group>
+  </rule>
+
+  <!-- Repetition: 15 PowerShell web connections from one agent to one destination IP within 30 minutes.
+       This is NOT interval analysis. Wazuh cannot measure regularity; it counts. A beacon at 60 s gives
+       ~30 events per 30 min and fires; a busy admin script fires too. Use it as a trigger to run
+       BASE-05-beacon-detect.py or a Security Onion / RITA view on that pair, not as a verdict.
+       if_matched_group (not if_matched_sid) so that events that ended in 100511 are counted too.
+       same_location keeps the count per agent (the location of a Windows agent event is EventChannel,
+       prefixed by the agent, so two hosts are not mixed). Verify this behaviour with wazuh-logtest. -->
+  <rule id="100520" level="10" frequency="15" timeframe="1800">
+    <if_matched_group>base05_ps_web</if_matched_group>
+    <same_field>win.eventdata.destinationIp</same_field>
+    <same_location />
+    <description>BASE-05: repeated PowerShell web connections from one host to $(win.eventdata.destinationIp) (15 in 30 min) - check for beaconing</description>
+    <mitre>
+      <id>T1071.001</id>
+    </mitre>
+  </rule>
+
+</group>

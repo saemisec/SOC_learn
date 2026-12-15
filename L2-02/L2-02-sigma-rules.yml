@@ -1,0 +1,327 @@
+# L2-02 : Windows forensics
+# Sigma versions of L2-02-wazuh-rules.xml. One document per rule, separated by "---".
+# Logsource process_creation covers Sysmon 1 and Security 4688 in most backends.
+# OriginalFileName exists only in Sysmon 1 (and EDR telemetry), not in 4688.
+# ATT&CK version for tags: v20.1. Status: experimental (not tested against a live backend).
+# Convert for a test with sigma-cli (L3-02 covers the toolchain), e.g.:
+#   sigma convert -t <backend> -p <pipeline> L2-02-sigma-rules.yml
+# IDs are random UUIDs generated for this chapter.
+
+title: Renamed curl.exe execution
+id: 6b1d0f7e-4c2a-4e59-9b0e-2f1a7c3d5e01
+status: experimental
+description: >
+  curl.exe (OriginalFileName) runs under a different file name. Case INC-2027-002 in L2-02:
+  a copy of curl.exe renamed to BonusCalc.exe and started from the Downloads folder.
+references:
+  - https://attack.mitre.org/techniques/T1036/003/
+  - https://attack.mitre.org/techniques/T1105/
+author: SOC handbook, chapter L2-02
+date: 2027-01-18
+tags:
+  - attack.stealth
+  - attack.t1036.003
+  - attack.command-and-control
+  - attack.t1105
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  selection:
+    OriginalFileName: 'curl.exe'
+  filter_name:
+    Image|endswith: '\curl.exe'
+  condition: selection and not filter_name
+falsepositives:
+  - Software that ships a private, renamed curl build (rare; check signer and path)
+level: high
+---
+title: Windows utility executed outside the system folders
+id: 6b1d0f7e-4c2a-4e59-9b0e-2f1a7c3d5e02
+status: experimental
+description: >
+  A Windows utility, identified by OriginalFileName, runs from a path outside System32, SysWOW64 and WinSxS.
+  Covers renamed and copied LOLBins.
+references:
+  - https://attack.mitre.org/techniques/T1036/003/
+author: SOC handbook, chapter L2-02
+date: 2027-01-18
+tags:
+  - attack.stealth
+  - attack.t1036.003
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  selection:
+    OriginalFileName:
+      - 'curl.exe'
+      - 'certutil.exe'
+      - 'bitsadmin.exe'
+      - 'esentutl.exe'
+      - 'mshta.exe'
+      - 'regsvr32.exe'
+      - 'rundll32.exe'
+      - 'wscript.exe'
+      - 'cscript.exe'
+      - 'cmd.exe'
+      - 'powershell.exe'
+      - 'reg.exe'
+      - 'schtasks.exe'
+      - 'wmic.exe'
+      - 'vssadmin.exe'
+      - 'wevtutil.exe'
+      - 'fsutil.exe'
+      - 'net.exe'
+      - 'net1.exe'
+      - 'nltest.exe'
+      - 'whoami.exe'
+  filter_system:
+    Image|startswith:
+      - 'C:\Windows\System32\'
+      - 'C:\Windows\SysWOW64\'
+      - 'C:\Windows\WinSxS\'
+  condition: selection and not filter_system
+falsepositives:
+  - Vendor software that ships its own copy of a utility
+  - Portable admin toolkits on admin workstations
+level: medium
+---
+title: Prefetch deletion by command
+id: 6b1d0f7e-4c2a-4e59-9b0e-2f1a7c3d5e03
+status: experimental
+description: Files under C:\Windows\Prefetch are deleted from the command line.
+references:
+  - https://attack.mitre.org/techniques/T1070/004/
+author: SOC handbook, chapter L2-02
+date: 2027-01-18
+tags:
+  - attack.stealth
+  - attack.t1070.004
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  selection_path:
+    CommandLine|contains: '\Windows\Prefetch'
+  selection_verb:
+    CommandLine|contains:
+      - 'del '
+      - 'erase '
+      - 'Remove-Item'
+      - 'rmdir '
+      - 'rd '
+      - ' ri '
+  condition: selection_path and selection_verb
+falsepositives:
+  - Cleanup tools ("PC optimizers"); treat them as policy violations on managed endpoints
+level: high
+---
+title: USN journal deletion
+id: 6b1d0f7e-4c2a-4e59-9b0e-2f1a7c3d5e04
+status: experimental
+description: fsutil deletes the NTFS change journal.
+references:
+  - https://attack.mitre.org/techniques/T1070/
+author: SOC handbook, chapter L2-02
+date: 2027-01-18
+tags:
+  - attack.stealth
+  - attack.t1070
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  selection:
+    CommandLine|contains|all:
+      - 'usn'
+      - 'deletejournal'
+  condition: selection
+falsepositives:
+  - Disk and backup maintenance by administrators (should be in a change ticket)
+level: high
+---
+title: Event log cleared or disabled from the command line
+id: 6b1d0f7e-4c2a-4e59-9b0e-2f1a7c3d5e05
+status: experimental
+description: wevtutil or PowerShell clears or disables an event log channel.
+references:
+  - https://attack.mitre.org/techniques/T1685/005/
+  - https://attack.mitre.org/techniques/T1685/001/
+author: SOC handbook, chapter L2-02
+date: 2027-01-18
+tags:
+  - attack.defense-impairment
+  - attack.t1685.005
+  - attack.t1685.001
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  selection_wevtutil:
+    CommandLine|contains:
+      - 'wevtutil cl '
+      - 'wevtutil.exe cl '
+      - 'wevtutil clear-log'
+      - 'wevtutil.exe clear-log'
+  selection_ps:
+    CommandLine|contains:
+      - 'Clear-EventLog'
+      - 'Remove-EventLog'
+  selection_disable:
+    CommandLine|contains: 'wevtutil'
+    CommandLine|contains|all:
+      - ' sl '
+      - '/e:false'
+  condition: 1 of selection_*
+falsepositives:
+  - Lab and imaging scripts. In production, rare and worth a ticket every time
+level: high
+---
+title: Shadow copy deletion
+id: 6b1d0f7e-4c2a-4e59-9b0e-2f1a7c3d5e06
+status: experimental
+description: Volume shadow copies or the backup catalog are deleted.
+references:
+  - https://attack.mitre.org/techniques/T1490/
+author: SOC handbook, chapter L2-02
+date: 2027-01-18
+tags:
+  - attack.impact
+  - attack.t1490
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  selection_vssadmin:
+    CommandLine|contains|all:
+      - 'vssadmin'
+      - 'delete'
+      - 'shadows'
+  selection_wmic:
+    CommandLine|contains|all:
+      - 'shadowcopy'
+      - 'delete'
+  selection_wbadmin:
+    CommandLine|contains|all:
+      - 'wbadmin'
+      - 'delete'
+      - 'catalog'
+  condition: 1 of selection_*
+falsepositives:
+  - Backup software maintenance (verify the parent process and the change ticket)
+level: high
+---
+title: esentutl copy through VSS
+id: 6b1d0f7e-4c2a-4e59-9b0e-2f1a7c3d5e07
+status: experimental
+description: >
+  esentutl /y ... /vss copies a locked file through a shadow copy. Used to steal SAM, SYSTEM and ntds.dit.
+  Some triage tools use the same method on purpose; announce collections before running them.
+references:
+  - https://attack.mitre.org/techniques/T1003/002/
+author: SOC handbook, chapter L2-02
+date: 2027-01-18
+tags:
+  - attack.credential-access
+  - attack.t1003.002
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  selection:
+    Image|endswith: '\esentutl.exe'
+    CommandLine|contains|all:
+      - '/y'
+      - '/vss'
+  condition: selection
+falsepositives:
+  - Forensic triage collection by the SOC (expected, announced)
+level: high
+---
+title: Security telemetry service stopped from the command line
+id: 6b1d0f7e-4c2a-4e59-9b0e-2f1a7c3d5e09
+status: experimental
+description: >
+  sc, net or PowerShell stops, reconfigures or deletes the Wazuh agent or Sysmon service, or Sysmon is
+  uninstalled or its driver unloaded. Case INC-2027-002 in L2-02: "sc stop WazuhSvc" from a runas session
+  started 33 minutes of SIEM blindness. Added after the case.
+references:
+  - https://attack.mitre.org/techniques/T1685/
+author: SOC handbook, chapter L2-02
+date: 2027-01-18
+tags:
+  - attack.defense-impairment
+  - attack.t1685
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  selection_verb:
+    CommandLine|contains:
+      - 'sc stop'
+      - 'sc.exe stop'
+      - 'sc config'
+      - 'sc.exe config'
+      - 'sc delete'
+      - 'sc.exe delete'
+      - 'net stop'
+      - 'net.exe stop'
+      - 'net1 stop'
+      - 'Stop-Service'
+      - 'Set-Service'
+  selection_target:
+    CommandLine|contains:
+      - 'WazuhSvc'
+      - 'Wazuh'
+      - 'Sysmon'
+  selection_uninstall:
+    Image|endswith:
+      - '\Sysmon.exe'
+      - '\Sysmon64.exe'
+    CommandLine|contains: ' -u'
+  selection_fltmc:
+    CommandLine|contains|all:
+      - 'fltmc'
+      - 'unload'
+      - 'SysmonDrv'
+  condition: (selection_verb and selection_target) or selection_uninstall or selection_fltmc
+falsepositives:
+  - Planned agent upgrades and Sysmon config changes by the SOC (should match a change ticket)
+level: high
+---
+title: Creation time of an executable changed in a user-writable path
+id: 6b1d0f7e-4c2a-4e59-9b0e-2f1a7c3d5e08
+status: experimental
+description: Sysmon event 2 for executables and scripts under Users, ProgramData or Windows\Temp.
+references:
+  - https://attack.mitre.org/techniques/T1070/006/
+author: SOC handbook, chapter L2-02
+date: 2027-01-18
+tags:
+  - attack.stealth
+  - attack.t1070.006
+logsource:
+  category: file_change
+  product: windows
+detection:
+  selection_path:
+    TargetFilename|startswith:
+      - 'C:\Users\'
+      - 'C:\ProgramData\'
+      - 'C:\Windows\Temp\'
+  selection_ext:
+    TargetFilename|endswith:
+      - '.exe'
+      - '.dll'
+      - '.ps1'
+      - '.bat'
+      - '.cmd'
+      - '.vbs'
+      - '.js'
+      - '.hta'
+      - '.lnk'
+  condition: selection_path and selection_ext
+falsepositives:
+  - Installers, archive extractors and sync clients that restore original timestamps
+level: medium

@@ -1,0 +1,26 @@
+<!--
+  L1-05 : Network security monitoring - addition to the shared agent configuration of group "windows".
+  Adds the Microsoft Defender Antivirus operational channel, so detections (1116), actions (1117) and
+  real-time protection changes (5001 disabled, 5007 configuration changed) reach Wazuh.
+  L1-03 (and BASE-01) collect Security, Sysmon, PowerShell, TaskScheduler and WMI-Activity; Defender was not
+  collected until this chapter.
+
+  Where: Wazuh manager 10.10.10.50, root.
+    1. Edit /var/ossec/etc/shared/windows/agent.conf and paste the <localfile> block below INSIDE the existing
+       <agent_config> element (do not create a second agent.conf).
+    2. /var/ossec/bin/verify-agent-conf
+    3. Agents fetch the new shared config by themselves (a few minutes); restart is automatic for agent.conf
+       changes in 4.x. Check on WS01:  Get-Content 'C:\Program Files (x86)\ossec-agent\shared\agent.conf'
+  Verify end to end: run the EICAR step of L1-05-Invoke-UaSimulation.ps1 on WS01 and search Wazuh for
+    data.win.system.channel:"Microsoft-Windows-Windows Defender/Operational" AND data.win.system.eventID:1116
+
+  The query below keeps only the events an analyst needs; Defender writes many informational events
+  (signature updates, scans). Event IDs per Microsoft Learn "Microsoft Defender Antivirus event IDs".
+-->
+<agent_config>
+  <localfile>
+    <location>Microsoft-Windows-Windows Defender/Operational</location>
+    <log_format>eventchannel</log_format>
+    <query>Event/System[EventID=1116 or EventID=1117 or EventID=1118 or EventID=1119 or EventID=5001 or EventID=5007 or EventID=5010 or EventID=5012]</query>
+  </localfile>
+</agent_config>

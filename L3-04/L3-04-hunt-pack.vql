@@ -1,0 +1,71 @@
+-- L3-04 : DFIR at enterprise scale - the VQL used in the scoping hour (chapter sections 3.5, 3.6 and 4.3).
+-- These are NOTEBOOK / hunt-collection queries, not artifact definitions. Run them where the comment says:
+--   [GUI notebook]  : a notebook cell on VR01 (reads results already collected by a hunt)
+--   [hunt artifact] : the artifact you pick when you create a hunt over all clients
+-- Velociraptor 0.77.x. Not executed in the writing environment. Confirm plugin/column names against your version
+-- (chapter section 10.4). source() params are `artifact` and `source`; hunt_results() wraps a whole hunt.
+
+-- =====================================================================================================
+-- 1. Fleet inventory in one table (who is even online?). [GUI notebook] over a Generic.Client.Info hunt.
+--    Use this BEFORE scoping: a host that is offline is UNKNOWN, not clear (feeds L3-04-scope-matrix.py).
+-- =====================================================================================================
+SELECT Hostname, OS, Platform, PlatformVersion, Fqdn, MACAddresses, Labels
+FROM hunt_results(hunt_id=HuntId, artifact="Generic.Client.Info", source="BasicInformation")
+ORDER BY OS, Hostname
+
+-- =====================================================================================================
+-- 2. Hash sweep across the fleet. [hunt artifact] Custom.Lab.Generic.HashSweep (L3-04-artifact-hash-sweep.yaml).
+--    Then collect the hits into one table: [GUI notebook]
+-- =====================================================================================================
+SELECT source(field="ClientId") AS ClientId, Fqdn, OSPath, SHA256, Label, Size, Mtime
+FROM hunt_results(hunt_id=HuntId, artifact="Custom.Lab.Generic.HashSweep")
+ORDER BY Fqdn
+
+-- =====================================================================================================
+-- 3. Scheduled tasks fleet-wide, filtered to the scenario shape. [hunt artifact] Windows.System.TaskScheduler,
+--    then: [GUI notebook] keep tasks that run from a user/ProgramData path or call the beacon name.
+-- =====================================================================================================
+SELECT ClientId, TaskName, Command, Arguments, UserId, RegistrationTime, Mtime
+FROM hunt_results(hunt_id=HuntId, artifact="Windows.System.TaskScheduler")
+WHERE Command =~ "(?i)devsync|\\\\programdata\\\\|\\\\users\\\\|\\\\appdata\\\\"
+   OR Arguments =~ "(?i)devsync|l304lab\\.test"
+ORDER BY RegistrationTime
+
+-- =====================================================================================================
+-- 4. YARA sweep for the DeviceSync beacon (catches the Linux variant the hash sweep misses).
+--    [hunt artifact] Generic.Detection.Yara.Glob with:
+--       PathGlob  = C:/Users/**/*.{cmd,bat,ps1}   (Windows hunt)
+--       PathGlob  = /home/**/devsync*             (Linux hunt; alias Linux.Detection.Yara.Glob)
+--       YaraRule  = contents of L3-04-devsync.yar
+--    Collect hits: [GUI notebook]
+-- =====================================================================================================
+SELECT ClientId, OSPath, Rule, HitOffset, String.HexData AS Hit, Mtime
+FROM hunt_results(hunt_id=HuntId, artifact="Generic.Detection.Yara.Glob")
+ORDER BY ClientId
+
+-- =====================================================================================================
+-- 5. Who talked to the attacker segment? [hunt artifact] Windows.Network.Netstat (point-in-time) to catch a
+--    LIVE beacon connection the moment the hunt runs. For historical flows use Zeek on so01 (chapter 4.3).
+-- =====================================================================================================
+SELECT ClientId, Pid, Name, Status, Laddr.IP AS LocalIP, Raddr.IP AS RemoteIP, Raddr.Port AS RemotePort
+FROM hunt_results(hunt_id=HuntId, artifact="Windows.Network.Netstat")
+WHERE Status = "ESTABLISHED" AND RemoteIP =~ "^10\\.10\\.99\\."
+ORDER BY ClientId
+
+-- =====================================================================================================
+-- 6. Single-client deep look once a host is "affected": collect on ONE client (not a hunt).
+--    Run as a client collection of Windows.System.TaskScheduler + Windows.EventLogs.EvtxHunter, or read back:
+-- =====================================================================================================
+SELECT EventTime, Channel, EventID, Computer, Username, Message
+FROM source(client_id=ClientId, flow_id=FlowId,
+            artifact="Windows.EventLogs.EvtxHunter")
+WHERE Message =~ "(?i)devsync|l304lab\\.test|DeviceSync/2\\.1"
+ORDER BY EventTime
+
+-- =====================================================================================================
+-- 7. Linux: per-user crontab beacon across Linux clients. [hunt artifact] Linux.Sys.Crontab, then:
+-- =====================================================================================================
+SELECT ClientId, User, Minute, Hour, Command
+FROM hunt_results(hunt_id=HuntId, artifact="Linux.Sys.Crontab", source="CronTabs")
+WHERE Command =~ "(?i)devsync|l304lab\\.test"
+ORDER BY ClientId

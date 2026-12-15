@@ -1,0 +1,30 @@
+<!--
+  L1-02 : SIEM and the log pipeline
+  Centralized agent configuration for the WEF collector (WS02, agent 004) - LAB exercise, chapter 3.8.
+
+  Where it goes (Wazuh manager 10.10.10.50):
+    /var/ossec/bin/agent_groups -a -g wef-collector -q             (create the group once)
+    /var/ossec/bin/agent_groups -a -i 004 -g wef-collector -q      (add WS02; it keeps its other groups)
+    cp L1-02-wazuh-agent-wef-collector.xml /var/ossec/etc/shared/wef-collector/agent.conf
+    chown wazuh:wazuh /var/ossec/etc/shared/wef-collector/agent.conf
+    /var/ossec/bin/verify-agent-conf -f /var/ossec/etc/shared/wef-collector/agent.conf
+
+  Important: WS02 must stay in the group that carries BASE-01-wazuh-agent-windows-channels.xml
+  (Sysmon, PowerShell, ...). An agent in several groups merges their agent.conf files.
+  Chapter section 3.9 shows what happens when a host loses that group. In this book that group is
+  "windows" (BASE-01 allowed "default"; if you used default, read "default" wherever "windows" appears).
+  Add with: /var/ossec/bin/agent_groups -a -i 004 -g wef-collector -q   (append; do NOT replace groups)
+
+  How forwarded events look in Wazuh:
+    agent.name               = WS02          (the host whose agent READ the event)
+    data.win.system.computer = WS01.corp.internal  (the host that WROTE the event)
+  Every query and rule that means "which host" must use data.win.system.computer for these events.
+-->
+<agent_config name="WS02">
+
+  <localfile>
+    <location>ForwardedEvents</location>
+    <log_format>eventchannel</log_format>
+  </localfile>
+
+</agent_config>

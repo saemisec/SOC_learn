@@ -1,0 +1,149 @@
+<!--
+  L1-04 : Phishing and email analysis
+  Custom Wazuh rules for the post-delivery detonation chain of a phishing email:
+  ISO/IMG mount, execution from a mounted image, HTML-smuggling follow-on (mshta/wscript),
+  LNK -> script interpreter, and a DNS/connection match for known phishing IOCs.
+
+  Rule ID range used by L1-04: 101400-101499.
+  (L1-02 uses 101200-101299, L1-03 uses 101300-101399.)
+
+  This chapter ADDS two things to the lab (recorded in section 10 and the as-built):
+    1. EX01, an Exchange Server SE mailbox/transport host at 10.10.10.15 (agent 005).
+    2. Collection of the Microsoft-Windows-VHDMP/Operational channel in the Windows agent group,
+       so the SIEM sees ISO/IMG/VHD(X) mounts. Add to the "windows" group agent.conf:
+         <localfile>
+           <location>Microsoft-Windows-VHDMP/Operational</location>
+           <log_format>eventchannel</log_format>
+         </localfile>
+       VHDMP events: 1 = mount, 2 = unmount, 12 = image type/path/handle (Windows 8+).
+
+  Install on the Wazuh manager (10.10.10.50), root:
+    cp L1-04-wazuh-rules.xml /var/ossec/etc/rules/
+    chown wazuh:wazuh /var/ossec/etc/rules/L1-04-wazuh-rules.xml && chmod 660 /var/ossec/etc/rules/L1-04-wazuh-rules.xml
+    /var/ossec/bin/wazuh-analysisd -t && systemctl restart wazuh-manager
+
+  Built against the Wazuh 4.14.11 ruleset. Built-in parents used (re-check after every upgrade,
+  shadowing applies exactly as in L1-02 section 2.6 and L1-03 - test with wazuh-logtest -v):
+    61603, 61618   Sysmon event 1 (process creation)        (same parents as L1-02/L1-03)
+    61650          Sysmon event 22 (DNS query)              (community-confirmed, verify in your build; section 10.4)
+  For the VHDMP channel there is no built-in Wazuh parent in 4.14.11, so these rules decode the raw
+  eventchannel event with the win.system fields. Confirm the field path (win.system.providerName) with
+  the logtest API using log_format eventchannel (L1-02 section 3.7.4).
+
+  ATT&CK version for <mitre> IDs: v20.1.
+    T1566.001 Spearphishing Attachment   (Initial Access TA0001)
+    T1566.002 Spearphishing Link         (Initial Access TA0001)
+    T1204.002 User Execution: Malicious File  (Execution TA0002)
+    T1027.006 HTML Smuggling             (Stealth TA0005; v20 renamed the old Defense Evasion tactic)
+    T1553.005 Mark-of-the-Web Bypass     (Defense Impairment TA0112)
+  IOC list below is from the chapter scenario (2026-12-10). Keep it in sync with L1-04-iocs.csv.
+-->
+
+<!-- ============================ IOC lists (scenario of 2026-12-10) ============================ -->
+<!-- CDB lists are the scalable way to do this; for the lab we inline the few IOCs. Replace with a
+     CDB list (key:value) once the IOC set grows. See section 10 (addition). -->
+
+<!-- ============================ ISO / IMG / VHD mount ============================ -->
+<group name="local,l104,windows,phishing,">
+
+  <!-- VHDMP mount of a container file delivered by mail. Container delivery is the modern replacement
+       for macro attachments after Office blocked internet macros (section 2.7). Not malicious by itself;
+       level 5 so it surfaces for correlation, not as a standalone incident. -->
+  <rule id="101401" level="5">
+    <field name="win.system.providerName">^Microsoft-Windows-VHDMP$</field>
+    <field name="win.system.eventID">^1$</field>
+    <description>L1-04: disk image mounted on $(win.system.computer) (VHDMP EventID 1) - possible ISO/IMG phishing container</description>
+    <mitre>
+      <id>T1553.005</id>
+    </mitre>
+    <group>iso_mount,</group>
+  </rule>
+
+  <!-- A process whose Image path sits on a volume other than the system drive, with explorer.exe as the
+       parent, right after a mount. The classic "double-click inside the mounted ISO" step. The ISO file
+       system carries no MotW, so children run without SmartScreen/macro blocking (T1553.005). -->
+  <rule id="101410" level="10">
+    <if_sid>61603, 61618</if_sid>
+    <field name="win.eventdata.parentImage" type="pcre2">(?i)\\explorer\.exe$</field>
+    <field name="win.eventdata.image" type="pcre2">(?i)^[D-Z]:\\(?!.*\\(Program Files|Windows)\\).+\.(exe|lnk|hta|js|vbs|bat|cmd|scr)$</field>
+    <description>L1-04: execution from a mounted volume: $(win.eventdata.image) on $(win.system.computer) (parent explorer.exe)</description>
+    <mitre>
+      <id>T1204.002</id>
+      <id>T1553.005</id>
+    </mitre>
+    <group>iso_mount,</group>
+  </rule>
+
+  <!-- HTML-smuggling follow-on: a script host launched against a file from a browser download folder.
+       HTML smuggling writes the payload with a Blob/anchor-download in the page, so the dropped file
+       lands in Downloads and is opened by mshta/wscript/cscript. -->
+  <rule id="101411" level="12">
+    <if_sid>61603, 61618</if_sid>
+    <field name="win.eventdata.image" type="pcre2">(?i)\\(mshta|wscript|cscript)\.exe$</field>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)\\(Downloads|Temp|AppData\\Local\\Temp)\\.+\.(hta|js|jse|vbs|vbe|wsf)</field>
+    <description>L1-04: script host $(win.eventdata.image) ran a downloaded payload: $(win.eventdata.commandLine)</description>
+    <mitre>
+      <id>T1027.006</id>
+      <id>T1204.002</id>
+    </mitre>
+    <group>html_smuggling,</group>
+  </rule>
+
+  <!-- LNK inside a container pointing at a script interpreter with evasion flags. parentImage is the LNK's
+       launcher (explorer), image is the interpreter, commandline carries the giveaway switches. -->
+  <rule id="101412" level="12">
+    <if_sid>61603, 61618</if_sid>
+    <field name="win.eventdata.parentImage" type="pcre2">(?i)\\explorer\.exe$</field>
+    <field name="win.eventdata.image" type="pcre2">(?i)\\(powershell|pwsh|cmd)\.exe$</field>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)(-enc(odedcommand)?\b|-w(indowstyle)?\s+hidden|-nop\b|-ep\s+bypass|frombase64string|\.DownloadString|iwr\s|invoke-webrequest|-exec\s+bypass)</field>
+    <description>L1-04: LNK/interpreter chain with evasion flags on $(win.system.computer): $(win.eventdata.commandLine)</description>
+    <mitre>
+      <id>T1204.002</id>
+    </mitre>
+    <group>lnk_exec,</group>
+  </rule>
+
+  <!-- Correlation: an execution-from-mount (101410) followed within 2 minutes by an interpreter with
+       evasion flags (101412) on the same host is the detonation of a container-delivered phish. P1-worthy. -->
+  <rule id="101415" level="14" frequency="2" timeframe="120">
+    <if_matched_sid>101410</if_matched_sid>
+    <if_sid>101412</if_sid>
+    <same_field>win.system.computer</same_field>
+    <description>L1-04: phishing container detonation chain on $(win.system.computer) (mount -> execution -> evasive interpreter)</description>
+    <mitre>
+      <id>T1566.001</id>
+      <id>T1204.002</id>
+      <id>T1553.005</id>
+    </mitre>
+    <group>phishing_detonation,</group>
+  </rule>
+
+</group>
+
+<!-- ============================ Phishing IOC match (DNS and URL) ============================ -->
+<group name="local,l104,windows,sysmon,phishing_ioc,">
+
+  <!-- Sysmon event 22 (DNS query) for a domain on the scenario IOC list. 61650 is the built-in
+       sysmon_event_22 parent (verify: section 10.4). QueryName matched case-insensitively. -->
+  <rule id="101420" level="12">
+    <if_sid>61650</if_sid>
+    <field name="win.eventdata.queryName" type="pcre2">(?i)(^|\.)(corp-invoice-portal\.com|corp-internal-billing\.com|cdn-invoices\.net)$</field>
+    <description>L1-04: DNS query to known phishing domain $(win.eventdata.queryName) from $(win.system.computer)</description>
+    <mitre>
+      <id>T1566.002</id>
+    </mitre>
+    <group>ioc_match,</group>
+  </rule>
+
+  <!-- Sysmon event 1 whose command line embeds the phishing URL or its host (payload retrieval). -->
+  <rule id="101421" level="13">
+    <if_sid>61603, 61618</if_sid>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)(corp-invoice-portal\.com|cdn-invoices\.net|185\.220\.101\.47)</field>
+    <description>L1-04: process command line contains a phishing IOC on $(win.system.computer): $(win.eventdata.commandLine)</description>
+    <mitre>
+      <id>T1204.002</id>
+    </mitre>
+    <group>ioc_match,</group>
+  </rule>
+
+</group>

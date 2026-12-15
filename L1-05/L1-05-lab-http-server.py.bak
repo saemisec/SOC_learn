@@ -1,0 +1,101 @@
+#!/usr/bin/env python3
+"""
+L1-05 : Network security monitoring - harmless lab HTTP server for the user-agent scenario (chapter 3.3 and 4).
+
+Runs ONLY on the attacker VM (Kali, 10.10.99.5) inside the isolated attacker segment of L1-03.
+
+Endpoints (HTTP/1.0, plain text, nothing is ever executed by anyone):
+  GET /gate.php?...      -> 200 "OK sleep=<n>"         (the "check-in"; stands in for a C2 gate)
+  GET /dl/kb5071959.bin  -> 200 the EICAR anti-virus TEST string, 68 bytes (stands in for a payload)
+  anything else          -> 404
+
+Why EICAR: it is the industry standard AV test string. It is not malware and does nothing, but every AV,
+including Microsoft Defender, detects it. So the lab produces a REAL detection event on WS01 (Defender 1116/1117)
+and a REAL file hash in Zeek files.log, with zero risk.
+The string is assembled at runtime from two parts so that this .py file itself is not flagged by AV on the
+machine where you keep the handbook.
+
+Every request is logged (time UTC, client, method, path, User-Agent, status, bytes) to --log, so you can compare
+the attacker-side view with Zeek http.log - the same comparison chapter section 4 uses to show that the analyst's
+own curl from SRV-LNX01 was seen by the "attacker".
+
+Usage (Kali, root because port 80):
+  sudo python3 L1-05-lab-http-server.py --bind 10.10.99.5 --port 80 --sleep 60 --log /root/l105-access.log
+Verify from Kali itself:
+  curl -s -A test http://10.10.99.5/gate.php          -> OK sleep=60
+Stop with Ctrl+C. Python 3.8+.
+"""
+import argparse
+import datetime
+import ipaddress
+import sys
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+LAB_NET = ipaddress.ip_network("10.10.99.0/24")
+# EICAR test string, split so this source file does not contain it verbatim.
+_E1 = r"X5O!P%@AP[4\PZX54(P^)7CC)7}$EICAR"
+_E2 = r"-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"
+EICAR = (_E1 + _E2).encode("ascii")
+assert len(EICAR) == 68, "EICAR string must be exactly 68 bytes"
+
+
+class Handler(BaseHTTPRequestHandler):
+    sleep_s = 300
+    log_path = None
+    server_version = "nginx"      # hides "BaseHTTP" in the Server header; sys_version is cleared below
+    sys_version = ""
+
+    def _log(self, status, length):
+        line = "{}\t{}\t{}\t{}\t{}\t{}\t{}\n".format(
+            datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
+            self.client_address[0], self.command, self.path,
+            self.headers.get("User-Agent", "-"), status, length)
+        sys.stdout.write(line)
+        if self.log_path:
+            with open(self.log_path, "a", encoding="utf-8") as f:
+                f.write(line)
+
+    def _send(self, status, body, ctype):
+        self.send_response(status)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+        self._log(status, len(body))
+
+    def do_GET(self):
+        path = self.path.split("?", 1)[0]
+        if path == "/gate.php":
+            self._send(200, "OK sleep={}".format(self.sleep_s).encode(), "text/plain")
+        elif path == "/dl/kb5071959.bin":
+            self._send(200, EICAR, "application/octet-stream")
+        else:
+            self._send(404, b"not found", "text/plain")
+
+    def log_message(self, fmt, *args):   # silence default stderr logging; we log ourselves
+        pass
+
+
+def main():
+    ap = argparse.ArgumentParser(description="L1-05 harmless lab HTTP server (attacker segment only)")
+    ap.add_argument("--bind", default="10.10.99.5")
+    ap.add_argument("--port", type=int, default=80)
+    ap.add_argument("--sleep", type=int, default=300, help="value returned in the check-in answer")
+    ap.add_argument("--log", default=None)
+    a = ap.parse_args()
+    if ipaddress.ip_address(a.bind) not in LAB_NET:
+        sys.exit("Refusing to bind outside the isolated attacker segment 10.10.99.0/24")
+    Handler.sleep_s = a.sleep
+    Handler.log_path = a.log
+    srv = ThreadingHTTPServer((a.bind, a.port), Handler)
+    print("L1-05 lab server on http://{}:{}  (Ctrl+C to stop)".format(a.bind, a.port))
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        srv.server_close()
+
+
+if __name__ == "__main__":
+    main()

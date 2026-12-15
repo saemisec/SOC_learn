@@ -1,0 +1,31 @@
+# L1-06 : Threat intelligence for triage
+# Local warninglist for L1-06-feed-to-cdb.py. Anything matching a line here never reaches a CDB list.
+#
+# Format : one entry per line, then "#" and the reason.  <ip>[/<prefix>]  or  <domain>
+#   - IP entries match by CIDR (a bare IP means /32).
+#   - Domain entries match the domain itself and every subdomain (windowsupdate.com also covers ctldl.windowsupdate.com).
+# Rule  : every line needs a ticket or change, an owner and a review date. A line without them is a blind spot
+#         nobody dares to remove six months later (chapter section 5).
+# Note  : RFC 1918, loopback, link-local, multicast and reserved ranges are rejected by the script itself
+#         and do not need to be listed here.
+#
+# entry                      # ticket/change | owner | review | reason
+
+# --- public DNS resolvers (sandboxes contact them in every run) ---
+8.8.8.8/32                   # CHG-2026-040 | SOC | 2027-06-15 | Google Public DNS
+8.8.4.4/32                   # CHG-2026-040 | SOC | 2027-06-15 | Google Public DNS
+1.1.1.1/32                   # CHG-2026-040 | SOC | 2027-06-15 | Cloudflare DNS
+9.9.9.9/32                   # CHG-2026-040 | SOC | 2027-06-15 | Quad9
+
+# --- vendor update and trust infrastructure (domain lists only; IPs behind them are shared CDN) ---
+windowsupdate.com            # CHG-2026-040 | SOC | 2027-06-15 | Windows Update, CTL download (ctldl.)
+microsoft.com                # CHG-2026-040 | SOC | 2027-06-15 | vendor
+msftconnecttest.com          # CHG-2026-040 | SOC | 2027-06-15 | Windows NCSI connectivity test
+
+# --- our own names: never an external indicator ---
+corp.internal                # CHG-2026-040 | SOC | 2027-06-15 | lab AD domain
+
+# --- added by tickets ---
+# T-1060 (2026-12-16): shared CDN edge listed by OpenC2Feed-community from a sandbox network contact.
+# Keep commented until chapter section 4.3 step 9, then uncomment (sed command in the chapter).
+# 198.51.100.23/32           # T-1060 | SOC | 2027-03-16 | shared CDN IP (EXAMPLE-CDN, AS64500), FP; keep upd-sync-cdn.example in high

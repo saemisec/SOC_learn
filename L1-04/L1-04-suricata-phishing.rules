@@ -1,0 +1,31 @@
+# L1-04 : Phishing and email analysis - local Suricata rules for the Security Onion sensor (so01).
+#
+# Purpose: catch the NETWORK side of a phishing detonation - the victim host reaching the phishing
+# landing page or the second-stage payload host. These complement the host rules in
+# L1-04-wazuh-rules.xml: the SIEM sees the process chain, the sensor sees the callout.
+#
+# Add on so01 as local rules (Security Onion 2.4). Method, per the project baseline (L1-03 section 10.4,
+# still to be confirmed in-lab): put custom rules in the local rules source and run `so-rule-update`
+# (older docs: edit local.rules then update). Verify the exact path/menu for your 2.4 build.
+#
+# SID range for this chapter: 1130010-1130019 (L1-03 used 1130001-1130009).
+# HOME_NET is 10.10.10.0/24 (L1-03). EXTERNAL_NET is the default !$HOME_NET.
+# Scenario IOCs of 2026-12-10; keep in sync with L1-04-iocs.csv.
+#
+# These are detection rules (alert), never inline block, and were not tested against live traffic.
+
+# TLS SNI to the phishing landing domain (the link in the email body).
+alert tls $HOME_NET any -> $EXTERNAL_NET 443 (msg:"L1-04 PHISH TLS SNI phishing landing corp-invoice-portal.com"; flow:established,to_server; tls.sni; content:"corp-invoice-portal.com"; nocase; isdataat:!1,relative; classtype:social-engineering; metadata:attack_target Client_Endpoint, mitre_technique_id T1566.002; sid:1130010; rev:1;)
+
+# TLS SNI to the second-stage payload host reached from the HTA after detonation.
+alert tls $HOME_NET any -> $EXTERNAL_NET 443 (msg:"L1-04 PHISH TLS SNI payload host cdn-invoices.net"; flow:established,to_server; tls.sni; content:"cdn-invoices.net"; nocase; classtype:trojan-activity; metadata:mitre_technique_id T1204.002; sid:1130011; rev:1;)
+
+# DNS query for either phishing domain (covers the lookalike sender domain too).
+alert dns $HOME_NET any -> any any (msg:"L1-04 PHISH DNS query lookalike/phishing domain"; dns.query; content:"corp-invoice-portal.com"; nocase; classtype:social-engineering; metadata:mitre_technique_id T1566.002; sid:1130012; rev:1;)
+alert dns $HOME_NET any -> any any (msg:"L1-04 PHISH DNS query sender lookalike domain corp-internal-billing.com"; dns.query; content:"corp-internal-billing.com"; nocase; classtype:social-engineering; metadata:mitre_technique_id T1566.001; sid:1130013; rev:1;)
+
+# HTTP GET to the invoice path over cleartext (fallback if the landing page is not TLS).
+alert http $HOME_NET any -> $EXTERNAL_NET any (msg:"L1-04 PHISH HTTP GET invoice landing path"; flow:established,to_server; http.method; content:"GET"; http.uri; content:"/inv/INV-2026-0912"; nocase; classtype:social-engineering; metadata:mitre_technique_id T1566.002; sid:1130014; rev:1;)
+
+# Direct-to-IP callout to the scenario sending/staging IP (no DNS, common for second stage).
+alert ip $HOME_NET any -> 185.220.101.47 any (msg:"L1-04 PHISH direct connection to phishing infra IP 185.220.101.47"; classtype:trojan-activity; metadata:mitre_technique_id T1204.002; sid:1130015; rev:1;)

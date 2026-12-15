@@ -1,0 +1,452 @@
+# L2-11 : Sigma rules for the L2-11 tickets (T-2111 .. T-2122)
+# Sigma specification 2.x (correlation rules use the 2.0 correlation format).
+# NOT executed or converted in the writing environment. Convert with pySigma / sigma-cli for your backend and test
+# against the constructed sample events of each ticket before use.
+# Field names follow the Sigma taxonomy for Windows (Sysmon / Security), Zeek and M365 / Entra.
+# Custom logsources (paloalto globalprotect / gpsvc) need a pipeline mapping in your backend.
+---
+title: L2-11 Burst Of File Deletions By One Account On A File Server
+id: c1a7e5d2-11a0-4b2e-9f01-201100000001
+name: l211_file_delete_event
+status: experimental
+description: T-2112. Base rule - object access with DELETE right on a file share path. Used by the correlation below.
+references:
+  - L2-11 T-2112
+author: SOC handbook L2-11
+date: 2026-12-13
+tags:
+  - attack.impact
+  - attack.t1485
+logsource:
+  product: windows
+  service: security
+detection:
+  selection:
+    EventID: 4663
+    AccessMask: '0x10000'
+    ObjectType: 'File'
+  condition: selection
+falsepositives:
+  - Planned cleanup or migration jobs
+level: low
+---
+title: L2-11 Mass File Deletion By One Account In 5 Minutes
+id: c1a7e5d2-11a0-4b2e-9f01-201100000002
+status: experimental
+description: T-2112. More than 200 delete operations by the same account on the same host in 5 minutes.
+author: SOC handbook L2-11
+date: 2026-12-13
+correlation:
+  type: event_count
+  rules:
+    - l211_file_delete_event
+  group-by:
+    - SubjectUserName
+    - Computer
+  timespan: 5m
+  condition:
+    gte: 200
+level: high
+---
+title: L2-11 PowerShell Requests Kerberos Service Ticket Or Searches RC4 SPN Accounts
+id: c1a7e5d2-11a0-4b2e-9f01-201100000003
+status: experimental
+description: T-2113. Script block that requests a Kerberos service ticket from .NET or searches LDAP for SPN accounts that accept RC4.
+references:
+  - L2-11 T-2113
+author: SOC handbook L2-11
+date: 2026-12-13
+tags:
+  - attack.credential-access
+  - attack.t1558.003
+logsource:
+  product: windows
+  category: ps_script
+detection:
+  selection_ticket:
+    ScriptBlockText|contains: 'KerberosRequestorSecurityToken'
+  selection_ldap:
+    ScriptBlockText|contains|all:
+      - 'servicePrincipalName'
+      - 'msDS-SupportedEncryptionTypes:1.2.840.113556.1.4.803:'
+  condition: 1 of selection_*
+falsepositives:
+  - Admin scripts that test Kerberos for an application (document them)
+level: high
+---
+title: L2-11 Direct DNS Query Over UDP From A Process That Is Not The DNS Client
+id: c1a7e5d2-11a0-4b2e-9f01-201100000004
+status: experimental
+description: T-2114. On Windows, normal name resolution goes through the DNS Client service (svchost). A user-space process sending UDP/53 itself is unusual.
+references:
+  - L2-11 T-2114
+author: SOC handbook L2-11
+date: 2026-12-13
+tags:
+  - attack.command-and-control
+  - attack.t1071.004
+logsource:
+  product: windows
+  category: network_connection
+detection:
+  selection:
+    Protocol: udp
+    DestinationPort: 53
+  filter_system:
+    Image:
+      - 'C:\Windows\System32\svchost.exe'
+      - 'C:\Windows\System32\dns.exe'
+      - 'C:\Windows\System32\lsass.exe'
+  condition: selection and not filter_system
+falsepositives:
+  - Network diagnostic tools (nslookup.exe, Resolve-DnsName with -Server)
+  - Some VPN clients and browsers with built-in DNS
+level: medium
+---
+title: L2-11 Zeek DNS Query With Long Label In Any Alphabet And Tunnel-Style Type
+id: c1a7e5d2-11a0-4b2e-9f01-201100000005
+status: experimental
+description: T-2114. Complements L2-05 rules that look only for hex. Matches a first label of 30 or more characters from a base32 or base64url alphabet with NULL or TXT query type.
+references:
+  - L2-11 T-2114
+  - L2-05 Suricata SID 1130050
+author: SOC handbook L2-11
+date: 2026-12-13
+tags:
+  - attack.command-and-control
+  - attack.t1071.004
+  - attack.t1132.001
+logsource:
+  product: zeek
+  service: dns
+detection:
+  selection_label:
+    query|re: '^[A-Za-z0-9_-]{30,}\.'
+  selection_type:
+    qtype_name:
+      - 'NULL'
+      - 'TXT'
+  filter_reverse:
+    query|endswith: '.in-addr.arpa'
+  condition: selection_label and selection_type and not filter_reverse
+falsepositives:
+  - Security products that use DNS for reputation lookups (build an allowlist of registered domains)
+level: medium
+---
+title: L2-11 M365 Client-Side Inbox Rule Hides Or Is Removed
+id: c1a7e5d2-11a0-4b2e-9f01-201100000006
+status: experimental
+description: T-2116. UpdateInboxRules (Outlook desktop or EWS) that moves mail to a rarely used folder, marks it as read, or removes a rule. Field layout of OperationProperties is uncertain; tune on real records.
+references:
+  - L2-11 T-2116
+  - L2-08 rule 102816
+author: SOC handbook L2-11
+date: 2026-12-13
+tags:
+  - attack.defense-evasion
+  - attack.t1564.008
+  - attack.t1070.008
+logsource:
+  product: m365
+  service: exchange
+detection:
+  selection_op:
+    Operation: 'UpdateInboxRules'
+  selection_hide:
+    OperationProperties|contains:
+      - 'Conversation History'
+      - 'RSS'
+      - 'MarkAsRead'
+      - 'RemoveMailboxRule'
+  condition: selection_op and selection_hide
+falsepositives:
+  - Users who file newsletters into RSS or archive folders
+level: high
+---
+title: L2-11 Entra ID Device Code Sign-In For A User Without A Device Code Use Case
+id: c1a7e5d2-11a0-4b2e-9f01-201100000007
+status: experimental
+description: T-2116. Device code flow is a common phishing path for tokens. Allowlist the few users or devices that need it.
+references:
+  - L2-11 T-2116
+  - L2-08 LAB-3.6
+author: SOC handbook L2-11
+date: 2026-12-13
+tags:
+  - attack.credential-access
+  - attack.t1528
+logsource:
+  product: azure
+  service: signinlogs
+detection:
+  selection:
+    authenticationProtocol: 'deviceCode'
+  condition: selection
+falsepositives:
+  - Meeting room devices, CLI tools used by admins
+level: medium
+---
+title: L2-11 Entra Connect Connector Account Logon From A Host That Is Not The Sync Server
+id: c1a7e5d2-11a0-4b2e-9f01-201100000008
+status: experimental
+description: T-2117. The AD DS connector account (MSOL_ / AAD_) should log on only from the sync server. Replace 10.10.10.12 with your sync servers.
+references:
+  - L2-11 T-2117
+author: SOC handbook L2-11
+date: 2026-12-13
+tags:
+  - attack.credential-access
+  - attack.t1003.006
+  - attack.t1078.002
+logsource:
+  product: windows
+  service: security
+detection:
+  selection:
+    EventID: 4624
+    TargetUserName|startswith:
+      - 'MSOL_'
+      - 'AAD_'
+  filter_sync:
+    IpAddress: '10.10.10.12'
+  condition: selection and not filter_sync
+falsepositives:
+  - A second or staging-mode sync server not yet in the filter
+level: critical
+---
+title: L2-11 Browser Updater Name Running From User Profile
+id: c1a7e5d2-11a0-4b2e-9f01-201100000009
+status: experimental
+description: T-2118. Real Edge and Google updaters run from Program Files.
+references:
+  - L2-11 T-2118
+author: SOC handbook L2-11
+date: 2026-12-13
+tags:
+  - attack.defense-evasion
+  - attack.t1036.005
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  selection:
+    Image|contains: '\AppData\'
+    Image|endswith:
+      - '\msedgeupdate.exe'
+      - '\MicrosoftEdgeUpdate.exe'
+      - '\GoogleUpdate.exe'
+  condition: selection
+falsepositives:
+  - Per-user installs of some browsers (verify signature and path)
+level: high
+---
+title: L2-11 DNS Query By A Process In AppData To A Domain Outside The Allowlist
+id: c1a7e5d2-11a0-4b2e-9f01-201100000010
+status: experimental
+description: T-2118. Hunting rule. Expect noise; build the allowlist from 14 days of baseline.
+references:
+  - L2-11 T-2118
+author: SOC handbook L2-11
+date: 2026-12-13
+tags:
+  - attack.command-and-control
+  - attack.t1071.001
+logsource:
+  product: windows
+  category: dns_query
+detection:
+  selection:
+    Image|contains: '\AppData\'
+  filter_known:
+    QueryName|endswith:
+      - '.microsoft.com'
+      - '.office.com'
+      - '.windows.net'
+      - '.live.com'
+  condition: selection and not filter_known
+falsepositives:
+  - Per-user apps such as Teams, OneDrive, Zoom; extend the allowlist
+level: low
+---
+title: L2-11 Dllhost Started Without Processid Or With Unusual Parent
+id: c1a7e5d2-11a0-4b2e-9f01-201100000011
+status: experimental
+description: T-2119. Normal dllhost.exe is started by svchost (DcomLaunch) with /Processid:{CLSID}.
+references:
+  - L2-11 T-2119
+author: SOC handbook L2-11
+date: 2026-12-13
+tags:
+  - attack.defense-evasion
+  - attack.privilege-escalation
+  - attack.t1055.012
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  selection:
+    Image|endswith: '\dllhost.exe'
+  filter_normal:
+    CommandLine|contains: '/Processid:'
+    ParentImage|endswith: '\svchost.exe'
+  condition: selection and not filter_normal
+falsepositives:
+  - Rare third-party COM hosting (verify)
+level: high
+---
+title: L2-11 Default Named Pipes Of A Commercial C2 Framework
+id: c1a7e5d2-11a0-4b2e-9f01-201100000012
+status: experimental
+description: T-2121. Default pipe names used by Cobalt Strike post-exploitation jobs, Artifact Kit and SMB beacon. All are changeable by the operator.
+references:
+  - L2-11 T-2121
+  - https://research.splunk.com/endpoint/5876d429-0240-4709-8b93-ea8330b411b5
+author: SOC handbook L2-11
+date: 2026-12-13
+tags:
+  - attack.execution
+  - attack.t1059
+logsource:
+  product: windows
+  category: pipe_created
+detection:
+  selection:
+    PipeName|re: '^\\(postex_[0-9a-f]{4}|postex_ssh_[0-9a-f]{4}|MSSE-[0-9]{1,4}-server|msagent_[0-9a-f]{2,})$'
+  condition: selection
+falsepositives:
+  - Unknown; verify any hit
+level: critical
+---
+title: L2-11 Service Installed With Encoded PowerShell Started Through COMSPEC
+id: c1a7e5d2-11a0-4b2e-9f01-201100000013
+status: experimental
+description: T-2121. Default service-execution pattern of a commercial C2 framework for lateral movement.
+references:
+  - L2-11 T-2121
+author: SOC handbook L2-11
+date: 2026-12-13
+tags:
+  - attack.persistence
+  - attack.execution
+  - attack.t1543.003
+  - attack.t1569.002
+logsource:
+  product: windows
+  service: system
+detection:
+  selection:
+    Provider_Name: 'Service Control Manager'
+    EventID: 7045
+    ImagePath|contains|all:
+      - '%COMSPEC%'
+      - 'powershell'
+      - '-enc'
+  condition: selection
+falsepositives:
+  - None expected
+level: critical
+---
+title: L2-11 Rundll32 Started Without Arguments
+id: c1a7e5d2-11a0-4b2e-9f01-201100000014
+status: experimental
+description: T-2121. Sacrificial process pattern (spawnto) of several C2 frameworks.
+references:
+  - L2-11 T-2121
+author: SOC handbook L2-11
+date: 2026-12-13
+tags:
+  - attack.defense-evasion
+  - attack.t1218.011
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  selection:
+    Image|endswith: '\rundll32.exe'
+    CommandLine|re: '(?i)^"?[a-z]:\\windows\\(system32|syswow64|sysnative)\\rundll32\.exe"?\s*$'
+  condition: selection
+falsepositives:
+  - Rare; some installers (verify parent)
+level: high
+---
+title: L2-11 AdFind Execution
+id: c1a7e5d2-11a0-4b2e-9f01-201100000015
+status: experimental
+description: T-2121. AdFind is seen often in ransomware precursor activity.
+references:
+  - L2-11 T-2121
+author: SOC handbook L2-11
+date: 2026-12-13
+tags:
+  - attack.discovery
+  - attack.t1087.002
+  - attack.t1018
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  selection_name:
+    OriginalFileName: 'AdFind.exe'
+  selection_cli:
+    CommandLine|contains:
+      - 'objectcategory=computer'
+      - 'objectcategory=person'
+      - 'trustdmp'
+  condition: 1 of selection_*
+falsepositives:
+  - AD admins who use AdFind (document and allowlist by user and host)
+level: high
+---
+title: L2-11 GlobalProtect Login With Local Database Account Outside Its Baseline
+id: c1a7e5d2-11a0-4b2e-9f01-201100000016
+status: experimental
+description: T-2122. Local firewall accounts usually have no MFA. Alert on any login from a public IP not in the account's documented list. Needs a backend mapping for PAN-OS GlobalProtect syslog.
+references:
+  - L2-11 T-2121
+  - L2-11 T-2122
+author: SOC handbook L2-11
+date: 2026-12-13
+tags:
+  - attack.initial-access
+  - attack.persistence
+  - attack.t1133
+  - attack.t1078.003
+logsource:
+  product: paloalto
+  service: globalprotect
+detection:
+  selection:
+    auth_method: 'local-database'
+    event: 'gateway-connected'
+  filter_known:
+    public_ip: '192.0.2.88'
+  condition: selection and not filter_known
+falsepositives:
+  - Partner changed ISP (confirm by phone, then update the filter)
+level: high
+---
+title: L2-11 GlobalProtect gpsvc Log Shows Path Traversal In Session Value (CVE-2024-3400)
+id: c1a7e5d2-11a0-4b2e-9f01-201100000017
+status: experimental
+description: T-2122. Minimal version for forwarded gpsvc.log lines. Prefer the SigmaHQ emerging-threats rule for CVE-2024-3400, which also covers encoded traversal.
+references:
+  - L2-11 T-2122
+  - https://detection.fyi/sigmahq/sigma/emerging-threats/2024/exploits/cve-2024-3400/paloalto_globalprotect_exploit_cve_2024_3400_command_injection/
+author: SOC handbook L2-11
+date: 2026-12-13
+tags:
+  - attack.initial-access
+  - attack.t1190
+  - cve.2024-3400
+logsource:
+  product: paloalto
+  service: gpsvc
+detection:
+  keywords:
+    - 'failed to unmarshal session(../'
+    - 'failed to unmarshal session(%2e%2e%2f'
+    - 'failed to unmarshal session(%2E%2E%2F'
+  condition: keywords
+falsepositives:
+  - None expected
+level: critical

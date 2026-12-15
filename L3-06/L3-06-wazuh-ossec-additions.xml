@@ -1,0 +1,26 @@
+<!--
+  L3-06 : additions to /var/ossec/etc/ossec.conf on the Wazuh manager (10.10.10.50). NOT a standalone file.
+
+  1. The two <list> lines go INSIDE the existing <ruleset> block, next to the L1-06 lists (section 3.7).
+     Do not create a second <ruleset>.
+  2. The <integration> block goes at the top level of <ossec_config>, like any other integration (section 3.8).
+     Replace REPLACE_WITH_WAZUH_SYNC_KEY with the auth key of MISP user wazuh-sync (Read Only, Allowed IPs 10.10.10.50).
+     ossec.conf is root:wazuh 660; the key is also visible as a process argument while the script runs.
+  3. Test and restart:  /var/ossec/bin/wazuh-analysisd -t && systemctl restart wazuh-manager
+     Check:             grep -iE "l306|integratord" /var/ossec/logs/ossec.log | tail
+  Debug the integration: integrator.debug=2 in /var/ossec/etc/local_internal_options.conf, restart, read
+  /var/ossec/logs/integrations.log; set it back afterwards.
+-->
+
+<!-- 1. inside <ruleset> -->
+    <list>etc/lists/l306/l306-ip</list>
+    <list>etc/lists/l306/l306-domain</list>
+
+<!-- 2. top level of <ossec_config> -->
+  <integration>
+    <name>custom-misp.py</name>
+    <hook_url>https://misp01.corp.internal</hook_url>
+    <api_key>REPLACE_WITH_WAZUH_SYNC_KEY</api_key>
+    <rule_id>103610</rule_id>
+    <alert_format>json</alert_format>
+  </integration>

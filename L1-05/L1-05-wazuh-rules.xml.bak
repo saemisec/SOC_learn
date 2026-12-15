@@ -1,0 +1,91 @@
+<!--
+  L1-05 : Network security monitoring - Wazuh rules for the HOST side of the NSM scenario (ticket T-1046).
+  The sensor (Security Onion) sees the network; these rules let Wazuh show the same story from WS01:
+  which process made the connection, which name it resolved, and what Defender did with the download.
+  Security Onion and Wazuh are still separate consoles in this lab (L1-03 as-built, limitation 4); the analyst
+  correlates by time, host and IP. That manual join is the subject of chapter section 3.10.
+
+  Rule ID range used by L1-05: 101500-101599 (L1-04 uses 101400-101499).
+  ATT&CK version for <mitre> IDs: v20.1.
+  Built against the Wazuh 4.14.11 ruleset. Parents used (re-check after every upgrade, test with wazuh-logtest):
+    sysmon_event3, sysmon_event_22   groups of the built-in Sysmon rules (same groups as BASE-05-wazuh-rules.xml;
+                                     L1-04 used the rule ID 61650 for event 22 - either works if it exists)
+    windows                          group carried by the built-in Windows eventchannel rules. Used for the
+                                     Defender events because the built-in Defender rule IDs were NOT verified for
+                                     this chapter (section 10). Run wazuh-logtest on a 1116 event, note the built-in
+                                     rule that matches, and replace if_group with if_sid if you prefer.
+  Requires the Defender channel in agent.conf of group "windows": L1-05-wazuh-agent-defender.xml.
+
+  Install on the Wazuh manager (10.10.10.50), root:
+    cp L1-05-wazuh-rules.xml /var/ossec/etc/rules/
+    chown wazuh:wazuh /var/ossec/etc/rules/L1-05-wazuh-rules.xml && chmod 660 /var/ossec/etc/rules/L1-05-wazuh-rules.xml
+    /var/ossec/bin/wazuh-analysisd -t && systemctl restart wazuh-manager
+-->
+
+<group name="local,l105,nsm_correlation,">
+
+  <!-- Sysmon 3: any process on a lab host opening a connection INTO the isolated attacker segment.
+       In this lab that is always either a simulation or a real problem. In a client network the equivalent is
+       a short list of "never talk to" ranges (other tenants, OT, known-bad hosting). -->
+  <rule id="101500" level="10">
+    <if_group>sysmon_event3</if_group>
+    <field name="win.eventdata.destinationIp" type="pcre2">^10\.10\.99\.\d{1,3}$</field>
+    <description>L1-05: $(win.eventdata.image) on $(win.system.computer) connected to attacker segment $(win.eventdata.destinationIp):$(win.eventdata.destinationPort)</description>
+    <mitre>
+      <id>T1071.001</id>
+    </mitre>
+  </rule>
+
+  <!-- Sysmon 22: a DNS name under the reserved .test TLD (RFC 6761) resolved by a lab host.
+       Same idea as BASE-05 rule 1050010 on the network side. -->
+  <rule id="101501" level="8">
+    <if_group>sysmon_event_22</if_group>
+    <field name="win.eventdata.queryName" type="pcre2">(?i)\.test$</field>
+    <description>L1-05: $(win.eventdata.image) on $(win.system.computer) resolved reserved .test name $(win.eventdata.queryName)</description>
+  </rule>
+
+  <!-- Sysmon 1: curl.exe started with an explicit User-Agent that claims to be IE on Windows XP.
+       This is the host-side twin of Suricata SID 1130020: same string, but now with the process and parent. -->
+  <rule id="101502" level="12">
+    <if_sid>61603, 61618</if_sid>
+    <field name="win.eventdata.image" type="pcre2">(?i)\\curl\.exe$</field>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)MSIE 6\.0; Windows NT 5\.1</field>
+    <description>L1-05: curl.exe with legacy MSIE 6/XP User-Agent on $(win.system.computer), parent $(win.eventdata.parentImage)</description>
+    <mitre>
+      <id>T1071.001</id>
+      <id>T1105</id>
+    </mitre>
+  </rule>
+
+</group>
+
+<group name="local,l105,windows_defender_l105,">
+
+  <!-- Defender 1116: malware or test file DETECTED. Proves the payload reached the disk. -->
+  <rule id="101510" level="12">
+    <if_group>windows</if_group>
+    <field name="win.system.channel">^Microsoft-Windows-Windows Defender/Operational$</field>
+    <field name="win.system.eventID">^1116$</field>
+    <description>L1-05: Defender detected a threat on $(win.system.computer)</description>
+    <mitre>
+      <id>T1105</id>
+    </mitre>
+  </rule>
+
+  <!-- Defender 1117: action taken (quarantine, remove, block). Does NOT prove the process that wrote the file is gone. -->
+  <rule id="101511" level="10">
+    <if_group>windows</if_group>
+    <field name="win.system.channel">^Microsoft-Windows-Windows Defender/Operational$</field>
+    <field name="win.system.eventID">^1117$</field>
+    <description>L1-05: Defender took action on a threat on $(win.system.computer)</description>
+  </rule>
+
+  <!-- Defender 1116 for the EICAR test string: lab simulation or AV test. Lower level, own group, so a real
+       detection is never hidden behind lab noise and lab noise never pages anyone. -->
+  <rule id="101512" level="5">
+    <if_sid>101510</if_sid>
+    <match type="pcre2">(?i)EICAR_Test_File</match>
+    <description>L1-05: Defender detected the EICAR AV test file on $(win.system.computer) (lab or AV test)</description>
+  </rule>
+
+</group>

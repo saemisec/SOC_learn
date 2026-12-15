@@ -1,0 +1,16 @@
+indicator,type,threat,confidence,first_seen,last_seen,expires,source,tlp,reference,related
+192.0.2.150,ipv4,C2 team server (analyst verified),90,2026-12-09,2026-12-15,2027-01-15,VendorX-partner,TLP:AMBER,https://vendorx.example/reports/VX-2026-311,
+198.51.100.23,ipv4,loader C2 (sandbox network contact),80,2026-12-14,2026-12-15,,OpenC2Feed-community,TLP:CLEAR,https://feed.example/ioc/88412,upd-sync-cdn.example
+203.0.113.66,ipv4,mass scanner (ssh rdp),40,2026-11-01,2026-12-15,,OpenC2Feed-community,TLP:CLEAR,https://feed.example/ioc/80113,
+203.0.113.200,ipv4,phishing kit host,60,2026-06-02,2026-06-20,,OpenC2Feed-community,TLP:CLEAR,https://feed.example/ioc/61907,
+10.10.10.10,ipv4,C2 beacon destination (sandbox network contact),70,2026-12-12,2026-12-13,,OpenC2Feed-community,TLP:CLEAR,https://feed.example/ioc/87990,
+8.8.8.8,ipv4,DNS used by malware (sandbox network contact),50,2026-12-01,2026-12-15,,OpenC2Feed-community,TLP:CLEAR,https://feed.example/ioc/86002,
+10.10.99.5,ipv4,lab canary,100,2026-12-15,2026-12-15,2026-12-31,LAB-TEST,TLP:CLEAR,L1-06 section 3.4,
+192.0.2.77,ipv4,exfiltration server (active incident),95,2026-12-14,2026-12-15,2027-01-15,ISAC-briefing,TLP:RED,ISAC call 2026-12-14,
+upd-sync-cdn.example,domain,loader C2 domain,85,2026-12-14,2026-12-15,,OpenC2Feed-community,TLP:CLEAR,https://feed.example/ioc/88411,198.51.100.23
+login-corp-internal.example,domain,credential phishing,75,2026-12-12,2026-12-15,2027-03-12,VendorX-partner,TLP:AMBER+STRICT,https://vendorx.example/reports/VX-2026-318,
+l106-canary.test,domain,lab canary,100,2026-12-15,2026-12-15,2026-12-31,LAB-TEST,TLP:CLEAR,L1-06 section 3.4,
+windowsupdate.com,domain,abused for C2 (sandbox network contact),30,2026-12-03,2026-12-15,,OpenC2Feed-community,TLP:CLEAR,https://feed.example/ioc/86541,
+198.51.100.23,ipv4,loader C2 (sandbox network contact),60,2026-12-14,2026-12-14,,OpenC2Feed-community,TLP:CLEAR,https://feed.example/ioc/88405,upd-sync-cdn.example
+999.1.2.3,ipv4,C2,50,2026-12-15,2026-12-15,,OpenC2Feed-community,TLP:CLEAR,https://feed.example/ioc/88420,
+2001:db8::bad,ipv6,C2,50,2026-12-15,2026-12-15,,OpenC2Feed-community,TLP:CLEAR,https://feed.example/ioc/88421,

@@ -1,0 +1,116 @@
+<!--
+  L2-08 : Wazuh configuration for cloud and identity logs.
+
+  PART A is what the lab uses (chapter section 3.3): SRV-LNX01 reads the replay file of L2-08-replay-to-wazuh.py.
+  PART B is a TEMPLATE for a real client tenant (chapter section 3.10). It cannot be tested in the L1-03 lab.
+  Never commit a real tenant_id / client secret into a file like this. Secrets go to the vault (as-built L1-03 sec. 7);
+  on the manager, ossec.conf is root:wazuh 640.
+  Wazuh version: 4.14.11 (as-built L1-03). Element names in part B come from the Wazuh 4.14 reference pages for the
+  office365 and ms-graph modules and the aws-s3 wodle; the ones marked "verify" were not confirmed field by field.
+-->
+
+<!-- ========================= PART A : lab replay, on SRV-LNX01 (agent 003) ========================= -->
+<!--
+  Where : SRV-LNX01, root.
+    mkdir -p /var/log/l208 && touch /var/log/l208/cloud-replay.json && chmod 640 /var/log/l208/cloud-replay.json
+    # paste the block below inside <ossec_config> of /var/ossec/etc/ossec.conf, then:
+    systemctl restart wazuh-agent
+  Confirm : /var/ossec/logs/ossec.log on SRV-LNX01 shows
+            "Analyzing file: '/var/log/l208/cloud-replay.json'"
+            then run the replay and query rule.groups:l208 in the dashboard.
+  Why the agent and not the manager : same path as every other lab source (L1-02 pipeline), and the alert carries
+  agent.name SRV-LNX01, so you can tell replayed training data from real telemetry at a glance.
+-->
+<ossec_config>
+  <localfile>
+    <log_format>json</log_format>
+    <location>/var/log/l208/cloud-replay.json</location>
+  </localfile>
+</ossec_config>
+
+<!-- ========================= PART B : real tenant templates, on the Wazuh manager ========================= -->
+<!--
+  B1. Microsoft 365 unified audit log through the Office 365 Management Activity API.
+      Entra app registration: application permission ActivityFeed.Read on "Office 365 Management APIs", admin consent.
+      The tenant must have audit enabled (default for enterprise tenants, chapter section 2.7).
+      The lesson of INC-2027-007: Audit.Exchange missing = no inbox rule, no MailItemsAccessed, no Set-Mailbox.
+-->
+<!--
+<ossec_config>
+  <office365>
+    <enabled>yes</enabled>
+    <interval>1m</interval>
+    <curl_max_size>1M</curl_max_size>
+    <only_future_events>yes</only_future_events>
+    <api_auth>
+      <tenant_id>TENANT-ID-FROM-VAULT</tenant_id>
+      <client_id>CLIENT-ID-FROM-VAULT</client_id>
+      <client_secret>SECRET-FROM-VAULT</client_secret>
+      <api_type>commercial</api_type>
+    </api_auth>
+    <subscriptions>
+      <subscription>Audit.AzureActiveDirectory</subscription>
+      <subscription>Audit.Exchange</subscription>
+      <subscription>Audit.SharePoint</subscription>
+      <subscription>Audit.General</subscription>
+      <subscription>DLP.All</subscription>
+    </subscriptions>
+  </office365>
+</ossec_config>
+-->
+
+<!--
+  B2. Entra sign-in logs and Defender alerts through Microsoft Graph (ms-graph module, Wazuh 4.6+).
+      Graph application permissions: AuditLog.Read.All (sign-ins), plus Policy.Read.ConditionalAccess if you want
+      appliedConditionalAccessPolicies in the records; SecurityAlert.Read.All / SecurityIncident.Read.All for the
+      security resource. Downloading sign-in logs through Graph needs at least one Entra ID P1 or P2 licence.
+      Element names secret_value and api_type "global": verify on the 4.14 reference page before use.
+      Known 4.14.x issues (GitHub): only_future_events applied to the first tenant only; re-sent windows after a
+      rejected URI (fix announced for 4.14.12). Expect duplicates and dedupe on signin id.
+-->
+<!--
+<ossec_config>
+  <ms-graph>
+    <enabled>yes</enabled>
+    <only_future_events>yes</only_future_events>
+    <curl_max_size>10M</curl_max_size>
+    <run_on_start>yes</run_on_start>
+    <interval>5m</interval>
+    <version>v1.0</version>
+    <api_auth>
+      <client_id>CLIENT-ID-FROM-VAULT</client_id>
+      <tenant_id>TENANT-ID-FROM-VAULT</tenant_id>
+      <secret_value>SECRET-FROM-VAULT</secret_value>
+      <api_type>global</api_type>
+    </api_auth>
+    <resource>
+      <name>auditLogs</name>
+      <relationship>signIns</relationship>
+    </resource>
+    <resource>
+      <name>security</name>
+      <relationship>alerts_v2</relationship>
+      <relationship>incidents</relationship>
+    </resource>
+  </ms-graph>
+</ossec_config>
+-->
+
+<!--
+  B3. AWS CloudTrail from the S3 bucket the trail writes to (aws-s3 wodle). The manager needs boto3 and an IAM
+      principal with s3:GetObject / s3:ListBucket on that bucket only. Bucket name and profile are examples.
+-->
+<!--
+<ossec_config>
+  <wodle name="aws-s3">
+    <disabled>no</disabled>
+    <interval>10m</interval>
+    <run_on_start>yes</run_on_start>
+    <skip_on_error>yes</skip_on_error>
+    <bucket type="cloudtrail">
+      <name>example-org-cloudtrail-logs</name>
+      <aws_profile>wazuh-cloudtrail-reader</aws_profile>
+    </bucket>
+  </wodle>
+</ossec_config>
+-->

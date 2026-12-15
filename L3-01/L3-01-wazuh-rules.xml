@@ -1,0 +1,267 @@
+<!--
+  L3-01 : Threat hunting method
+  Detections that came out of the hunts H-2027-001 .. H-2027-008 (chapter sections 3 and 4).
+
+  Rule ID range used by L3-01: 103100-103199. Every rule carries the group "l301_hunt" and the hunt ID in its
+  description, so an analyst can find the hunt record that explains the logic:
+      Threat Hunting:  rule.groups:l301_hunt
+
+  Install on the Wazuh manager (10.10.10.50), root:
+    cp L3-01-wazuh-rules.xml /var/ossec/etc/rules/
+    chown wazuh:wazuh /var/ossec/etc/rules/L3-01-wazuh-rules.xml && chmod 660 /var/ossec/etc/rules/L3-01-wazuh-rules.xml
+    /var/ossec/bin/wazuh-analysisd -t && systemctl restart wazuh-manager
+
+  Depends on (load order matters for shadowing, L1-02 section 2.6):
+    BASE-01, L1-07 rules (101725/101726 on 4698), L2-06 CDB list etc/lists/l206/l206-service-accounts (rule 103136).
+  Built against the Wazuh 4.14.11 ruleset. Built-in parents used (re-check after every upgrade):
+    61603, 61618   Sysmon event 1 (as BASE-01, L1-07)
+    60228          Security 4698 scheduled task created (as L1-07 101725)
+    60103          Security audit success, generic parent. USED FOR 4699 AND 4720 BECAUSE THE BUILT-IN CHILD IDs WERE
+                   NOT VERIFIED. If a built-in child of 60103 matches 4699 or 4720 first, rules 103132 and 103136 are
+                   never evaluated. Find the real IDs and add them to <if_sid>:
+                     grep -nE '4699|4720' /var/ossec/ruleset/rules/0580-win-security_rules.xml
+  Test every rule with the logtest API (log_format eventchannel), as in L1-02 section 3.7.4, using the sample events
+  of chapter sections 3.3, 3.4 and 4.3.
+
+  TaskContent note: the task XML inside 4698 may arrive raw (<Command>) or escaped (&lt;Command&gt;); L1-07 section
+  10.4 left this open. The regexes below accept both forms. Inside this XML file "&lt;" means "<" and "&amp;" means "&".
+
+  JSON analytics (103112, 103120): the scripts write one JSON object per line. Add to agent.conf of group "linux"
+  (SRV-LNX01, agent 003) and, if ANL01 has an agent (006), to its group:
+    <localfile>
+      <log_format>json</log_format>
+      <location>/var/log/l301/new-pairs.jsonl</location>
+    </localfile>
+    <localfile>
+      <log_format>json</log_format>
+      <location>/var/log/l301/beacons.jsonl</location>
+    </localfile>
+  The JSON decoder exposes the keys as fields, e.g. "l301.type".
+
+  ATT&CK version for <mitre> IDs: v20.1.
+-->
+
+<!-- ============================ H-2027-001 : scheduled task persistence ============================ -->
+<group name="local,l301,l301_hunt,windows,persistence,">
+
+  <!-- 4698 whose action is a script file, or runs from ProgramData / PerfLogs.
+       L1-07 101725 covers interpreters, AppData, Users\Public and Temp; this closes the gap found in H-2027-001
+       without repeating it. If 101725 matches first (it is loaded earlier), this rule is not needed. -->
+  <rule id="103100" level="10">
+    <if_sid>60228</if_sid>
+    <field name="win.eventdata.taskContent" type="pcre2">(?i)(?:&lt;|&amp;lt;)Command(?:&gt;|&amp;gt;)[^&lt;&amp;]*(?:\\programdata\\|\\perflogs\\|\.(?:cmd|bat|vbs|vbe|js|jse|wsf|wsh|hta|ps1)\s*(?:&lt;|&amp;lt;)/Command)</field>
+    <description>L3-01 (H-2027-001): scheduled task $(win.eventdata.taskName) on $(win.system.computer) runs a script or ProgramData action (created by $(win.eventdata.subjectUserName))</description>
+    <mitre>
+      <id>T1053.005</id>
+    </mitre>
+  </rule>
+
+  <!-- Same, with a repetition interval under 30 minutes: persistence that also calls out often. Child of 101725/101726
+       too, so a frequent PowerShell task caught by L1-07 is also escalated. -->
+  <rule id="103101" level="12">
+    <if_sid>103100, 101725, 101726</if_sid>
+    <field name="win.eventdata.taskContent" type="pcre2">(?i)(?:&lt;|&amp;lt;)Interval(?:&gt;|&amp;gt;)PT(?:[1-9]|[12]\d)M(?:&lt;|&amp;lt;)</field>
+    <description>L3-01 (H-2027-001): scheduled task $(win.eventdata.taskName) on $(win.system.computer) runs a script/ProgramData action every few minutes (created by $(win.eventdata.subjectUserName))</description>
+    <mitre>
+      <id>T1053.005</id>
+    </mitre>
+  </rule>
+
+  <!-- Vendor-looking task name written by a person (Author = DOMAIN\user). Only evaluated when neither 103100 nor
+       101725 matched (it is a sibling under 60228), so it never lowers the level of a stronger rule.
+       Per-user OneDrive tasks are excluded by name. Expected FP: admins creating tasks with vendor-like names. -->
+  <rule id="103102" level="8">
+    <if_sid>60228</if_sid>
+    <field name="win.eventdata.taskName" type="pcre2">(?i)^(?!\\onedrive (?:reporting|standalone update|startup) task-s-1-5-21-).*(?:microsoft|edge|onedrive|windows|google|adobe|update)</field>
+    <field name="win.eventdata.taskContent" type="pcre2">(?i)(?:&lt;|&amp;lt;)Author(?:&gt;|&amp;gt;)[a-z0-9._-]+\\[^&lt;&amp;]+(?:&lt;|&amp;lt;)/Author</field>
+    <description>L3-01 (H-2027-001): vendor-looking task $(win.eventdata.taskName) authored by a user account on $(win.system.computer) (created by $(win.eventdata.subjectUserName))</description>
+    <mitre>
+      <id>T1036.004</id>
+    </mitre>
+  </rule>
+
+</group>
+
+<!-- ============================ H-2027-002 : rare parent-child ============================ -->
+<group name="local,l301,l301_hunt,windows,sysmon,">
+
+  <!-- curl.exe with TLS validation disabled. -sk and similar combined short switches included.
+       Volume: one alert per execution. A task that beacons every 15 min gives 96 alerts a day; in production
+       aggregate with a frequency child or rely on 103111 (chapter section 3.6). -->
+  <rule id="103110" level="8">
+    <if_sid>61603, 61618</if_sid>
+    <field name="win.eventdata.originalFileName" type="pcre2">(?i)^curl\.exe$</field>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)\s(?:-[a-z]*k[a-z]*|--insecure)(?:\s|$)</field>
+    <description>L3-01 (H-2027-002): curl.exe with TLS validation disabled on $(win.system.computer) (user $(win.eventdata.user), parent $(win.eventdata.parentImage)): $(win.eventdata.commandLine)</description>
+    <mitre>
+      <id>T1105</id>
+    </mitre>
+  </rule>
+
+  <!-- Task Scheduler (svchost -s Schedule) starts a process whose command line runs a script from a user-writable
+       or staging folder. Precise: Windows' own tasks do not run .cmd/.vbs from ProgramData or Temp. -->
+  <rule id="103111" level="12">
+    <if_sid>61603, 61618</if_sid>
+    <field name="win.eventdata.parentCommandLine" type="pcre2">(?i)svchost\.exe\S*\s.*-s\s+Schedule\b</field>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)\\(?:programdata|users\\public|perflogs|windows\\temp|appdata\\(?:local|roaming)(?:\\temp)?)\\[^"]*\.(?:cmd|bat|vbs|vbe|js|jse|wsf|hta|ps1)\b</field>
+    <description>L3-01 (H-2027-002): scheduled task on $(win.system.computer) runs script from a writable folder as $(win.eventdata.user): $(win.eventdata.commandLine)</description>
+    <mitre>
+      <id>T1053.005</id>
+      <id>T1059.003</id>
+    </mitre>
+  </rule>
+
+</group>
+
+<!-- ============================ Scheduled analytics (JSON from the hunt scripts) ============================ -->
+<group name="local,l301,l301_hunt,hunt_analytic,">
+
+  <!-- L3-01-hunt-stack.py pairs ... --new-only --jsonl-out : parent-child pair seen in the last 7 days, absent in the
+       7 days before. Triage list for Tier 2, not an incident. -->
+  <rule id="103112" level="5">
+    <decoded_as>json</decoded_as>
+    <field name="l301.type">^new_pair$</field>
+    <description>L3-01 (H-2027-002 analytic): new parent-child pair on $(l301.hosts): $(l301.parent) -> $(l301.image) ($(l301.events) events)</description>
+    <mitre>
+      <id>T1059</id>
+    </mitre>
+  </rule>
+
+  <!-- L3-01-beacon-hunt.py ... --jsonl-out : score >= 0.90, destination contacted by at most 2 internal hosts,
+       not in the allowlist (the script never writes allowlisted pairs). -->
+  <rule id="103120" level="10">
+    <decoded_as>json</decoded_as>
+    <field name="l301.type">^beacon$</field>
+    <field name="l301.score" type="pcre2">^(?:0\.9\d*|1(?:\.0+)?)$</field>
+    <field name="l301.dst_prev" type="pcre2">^[12]$</field>
+    <description>L3-01 (H-2027-003 analytic): beacon-like traffic $(l301.src) -> $(l301.dst):$(l301.port)/$(l301.proto), score $(l301.score), median interval $(l301.med_int)s</description>
+    <mitre>
+      <id>T1071.001</id>
+    </mitre>
+  </rule>
+
+</group>
+
+<!-- ============================ H-2027-004 .. 008 : behaviours from the public report (section 4) ============================ -->
+<group name="local,l301,l301_hunt,windows,sysmon,">
+
+  <!-- H-2027-005: cmd.exe started by WmiPrvSE that writes its output to the ADMIN$ (or C$) share of the local host,
+       the publicly documented shape of Impacket wmiexec. -->
+  <rule id="103130" level="13">
+    <if_sid>61603, 61618</if_sid>
+    <field name="win.eventdata.parentImage" type="pcre2">(?i)\\wmiprvse\.exe$</field>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)cmd(?:\.exe)?"?\s+/q\s+/c\s.*\\\\127\.0\.0\.1\\(?:admin|c)\$\\__\d+</field>
+    <description>L3-01 (H-2027-005): WMI-spawned cmd.exe writes output to ADMIN$ share on $(win.system.computer) (user $(win.eventdata.user)): $(win.eventdata.commandLine)</description>
+    <mitre>
+      <id>T1047</id>
+      <id>T1021.002</id>
+    </mitre>
+  </rule>
+
+  <!-- H-2027-006: discovery tool execution. Base rule for the burst correlation 103134. net1.exe is excluded on purpose:
+       every net.exe spawns net1.exe and would be counted twice. Level 3 so it is searchable; filter with
+       "not rule.id:103133" in daily triage. -->
+  <rule id="103133" level="3">
+    <if_sid>61603, 61618</if_sid>
+    <field name="win.eventdata.originalFileName" type="pcre2">(?i)^(?:nltest|whoami|quser|qwinsta|systeminfo|nslookup|dsquery|adfind|net)\.exe$</field>
+    <description>L3-01 (H-2027-006): discovery tool $(win.eventdata.originalFileName) by $(win.eventdata.user) on $(win.system.computer)</description>
+    <mitre>
+      <id>T1082</id>
+    </mitre>
+  </rule>
+
+  <!-- 4 discovery tool runs by the same user within 10 minutes. Expected FP: admins troubleshooting (benign true
+       positive T-2081 in section 4). In production, lower the level for documented admin accounts with a CDB list.
+       The exact counting semantics of "frequency" (Nth match or N+1th) should be checked with logtest. -->
+  <rule id="103134" level="10" frequency="4" timeframe="600">
+    <if_matched_sid>103133</if_matched_sid>
+    <same_field>win.eventdata.user</same_field>
+    <description>L3-01 (H-2027-006): burst of discovery tools by $(win.eventdata.user) on $(win.system.computer) within 10 minutes</description>
+    <mitre>
+      <id>T1082</id>
+      <id>T1482</id>
+      <id>T1069.002</id>
+      <id>T1033</id>
+    </mitre>
+  </rule>
+
+  <!-- H-2027-007: domain account created from the command line. Both net.exe and net1.exe match (an operator may call
+       net1 directly), so one command gives two alerts. -->
+  <rule id="103135" level="10">
+    <if_sid>61603, 61618</if_sid>
+    <field name="win.eventdata.originalFileName" type="pcre2">(?i)^net1?\.exe$</field>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)\buser\s+\S+(?=.*\s/add\b)(?=.*\s/do(?:m|main)\b)</field>
+    <description>L3-01 (H-2027-007): domain account created with net user on $(win.system.computer) by $(win.eventdata.user): $(win.eventdata.commandLine)</description>
+    <mitre>
+      <id>T1136.002</id>
+    </mitre>
+  </rule>
+
+  <!-- H-2027-008: Windows OpenSSH client with remote, local or dynamic forwarding (case-sensitive switches:
+       -R/-L/-D forward, -l is the login name). -->
+  <rule id="103137" level="12">
+    <if_sid>61603, 61618</if_sid>
+    <field name="win.eventdata.originalFileName" type="pcre2">(?i)^ssh\.exe$</field>
+    <field name="win.eventdata.commandLine" type="pcre2">\s-[A-Za-z]*[RLD](?:\s|\d)</field>
+    <description>L3-01 (H-2027-008): ssh.exe port forwarding (tunnel) on $(win.system.computer) by $(win.eventdata.user): $(win.eventdata.commandLine)</description>
+    <mitre>
+      <id>T1572</id>
+    </mitre>
+  </rule>
+
+  <!-- H-2027-004: an auto-elevate or commonly abused system binary executed outside System32/SysWOW64 (copied next to
+       a planted DLL, renamed or not). OriginalFileName survives a rename. -->
+  <rule id="103138" level="12">
+    <if_sid>61603, 61618</if_sid>
+    <field name="win.eventdata.originalFileName" type="pcre2">(?i)^(?:consent|fodhelper|computerdefaults|sdclt|eventvwr|rundll32|regsvr32|mshta)\.exe$</field>
+    <field name="win.eventdata.image" type="pcre2" negate="yes">(?i)^c:\\windows\\(?:system32|syswow64)\\</field>
+    <description>L3-01 (H-2027-004): system binary $(win.eventdata.originalFileName) executed from unusual path $(win.eventdata.image) on $(win.system.computer)</description>
+    <mitre>
+      <id>T1574.001</id>
+      <id>T1036.003</id>
+    </mitre>
+  </rule>
+
+</group>
+
+<group name="local,l301,l301_hunt,windows,windows_security,">
+
+  <!-- H-2027-005: 4698 whose action is cmd /C ... > <windir>\Temp\<8 chars>.tmp 2>&1, the publicly documented shape of
+       Impacket atexec. cmd.exe in TaskContent makes L1-07 101725 match first, hence 101725 in if_sid.
+       Inside TaskContent ">" and "&" are XML-escaped once by the task XML and maybe again by the transport. -->
+  <rule id="103131" level="12">
+    <if_sid>60228, 101725</if_sid>
+    <field name="win.eventdata.taskContent" type="pcre2">(?i)/c\s+.+?(?:&gt;|&amp;gt;|&amp;amp;gt;)\s*\S*\\windows\\temp\\[a-z0-9]{8}\.tmp\s+2(?:&gt;|&amp;gt;|&amp;amp;gt;)(?:&amp;|&amp;amp;|&amp;amp;amp;)1</field>
+    <description>L3-01 (H-2027-005): task $(win.eventdata.taskName) on $(win.system.computer) runs cmd.exe with output to Windows\Temp (remote execution shape), by $(win.eventdata.subjectUserName)</description>
+    <mitre>
+      <id>T1053.005</id>
+    </mitre>
+  </rule>
+
+  <!-- The same task deleted (4699) within 120 s. SEE THE HEADER: add the built-in 4699 rule ID to if_sid. -->
+  <rule id="103132" level="13" timeframe="120">
+    <if_sid>60103</if_sid>
+    <field name="win.system.eventID">^4699$</field>
+    <if_matched_sid>103131</if_matched_sid>
+    <same_field>win.eventdata.taskName</same_field>
+    <description>L3-01 (H-2027-005): task $(win.eventdata.taskName) deleted on $(win.system.computer) less than 2 minutes after creation (remote execution shape)</description>
+    <mitre>
+      <id>T1053.005</id>
+      <id>T1070</id>
+    </mitre>
+  </rule>
+
+  <!-- H-2027-007: new domain account with a service/backup/admin-like name that is NOT in the service account
+       inventory of L2-06. SEE THE HEADER: add the built-in 4720 rule ID to if_sid. -->
+  <rule id="103136" level="12">
+    <if_sid>60103</if_sid>
+    <field name="win.system.eventID">^4720$</field>
+    <field name="win.eventdata.targetUserName" type="pcre2">(?i)(?:svc|service|backup|bkp|veeam|sql|adm)</field>
+    <list field="win.eventdata.targetUserName" lookup="not_match_key">etc/lists/l206/l206-service-accounts</list>
+    <description>L3-01 (H-2027-007): account $(win.eventdata.targetUserName) with a service-like name created by $(win.eventdata.subjectUserName) on $(win.system.computer), not in the service account inventory</description>
+    <mitre>
+      <id>T1136.002</id>
+    </mitre>
+  </rule>
+
+</group>

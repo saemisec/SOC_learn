@@ -1,0 +1,35 @@
+# L2-05 : Network forensics - Suricata rules (SID range 1130050-1130059, project range 1130000-1139999)
+#
+# Target: Suricata 7.x as shipped in Security Onion 2.4.211 (exact minor version not checked; `suricata -V` on so01).
+# Load: Security Onion 2.4 -> Administration > Configuration > idstools / local rules, the same method as L1-05
+#       (one method only - see the warning in L1-05 about custom-local-repos). Test offline first on ANL01 or SRV-LNX01:
+#       suricata -r l205.pcap -S L2-05-suricata.rules -k none -l /tmp/l205-suri && jq -c 'select(.event_type=="alert")' /tmp/l205-suri/eve.json
+# Not executed by the author. Tune thresholds on a week of your own traffic before trusting them.
+#
+# ATT&CK v20.1 : T1071.004 Application Layer Protocol: DNS, T1572 Protocol Tunneling, T1048 Exfiltration Over
+#                Alternative Protocol (T1048.002 when the upload goes to a non-C2 HTTPS host), T1041 Exfiltration
+#                Over C2 Channel, T1030 Data Transfer Size Limits,
+#                T1573.002 Encrypted Channel: Asymmetric Cryptography.
+
+# 1130050 - DNS query with a long hex label. Generic tunneling shape (hex-encoded data, 40-63 chars in one label).
+#   Fires per query; the threshold keeps one alert per client per 5 minutes. A burst means "many queries".
+#   FP sources: some CDNs, anti-virus cloud lookups (hash in the name), DKIM/DMARC tools, ESNI/ECH experiments.
+#   Direction: $HOME_NET -> any, so it sees the client -> DC01 leg (the only leg that names the real client).
+alert dns $HOME_NET any -> any any (msg:"L2-05 DNS query with long hex label (possible DNS tunneling)"; dns.query; pcre:"/(?:^|\.)[0-9a-f]{40,63}\./i"; threshold:type both, track by_src, count 20, seconds 300; classtype:policy-violation; metadata:attack_id T1071.004, attack_id T1572, chapter L2-05; sid:1130050; rev:1;)
+
+# 1130051 - same shape on a DNS server talking to the outside (the recursion leg). Tells you WHICH resolver
+#   forwards tunnel traffic, not which client started it. Pivot to 1130050 / Zeek dns.log for the client.
+alert dns $HOME_NET any -> $EXTERNAL_NET 53 (msg:"L2-05 resolver forwards long hex labels to an external name server"; dns.query; pcre:"/(?:^|\.)[0-9a-f]{40,63}\./i"; threshold:type limit, track by_dst, count 1, seconds 600; classtype:policy-violation; metadata:attack_id T1071.004, chapter L2-05; sid:1130051; rev:1;)
+
+# 1130052 - IOC: TLS SNI of the INC-2027-005 beacon (lab .test name). IOC rules expire; keep the expiry date.
+alert tls $HOME_NET any -> $EXTERNAL_NET any (msg:"L2-05 INC-2027-005 IOC TLS SNI api.pkg-mirror-cdn.test"; flow:established,to_server; tls.sni; content:"pkg-mirror-cdn.test"; endswith; nocase; classtype:trojan-activity; metadata:attack_id T1071.001, attack_id T1573.002, case INC-2027-005, expires 2027-05-05; sid:1130052; rev:1;)
+
+# 1130053 - IOC: TLS SNI of the INC-2027-005 upload server.
+alert tls $HOME_NET any -> $EXTERNAL_NET any (msg:"L2-05 INC-2027-005 IOC TLS SNI upload.files-share-cdn.test"; flow:established,to_server; tls.sni; content:"files-share-cdn.test"; endswith; nocase; classtype:trojan-activity; metadata:attack_id T1048.002, case INC-2027-005, expires 2027-05-05; sid:1130053; rev:1;)
+
+# 1130054 - a server-side host uploads more than ~4 MB in ONE TLS session to an external address.
+#   stream_size counts bytes from TCP sequence numbers (client side = what the internal host sent).
+#   Scope it to the server segment you care about; workstations upload to cloud services all day.
+#   In the lab $HOME_NET is the whole LAN, so the rule is limited to SRV-LNX01 explicitly.
+#   threshold limit: one alert per source per 10 minutes, so a 12-chunk upload gives 3-4 alerts, not 12.
+alert tcp 10.10.10.30 any -> $EXTERNAL_NET 443 (msg:"L2-05 large upload (>4MB) from server SRV-LNX01 over 443"; flow:established,to_server; stream_size:client,>,4000000; threshold:type limit, track by_src, count 1, seconds 600; classtype:policy-violation; metadata:attack_id T1041, attack_id T1030, chapter L2-05; sid:1130054; rev:1;)

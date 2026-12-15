@@ -1,0 +1,45 @@
+{
+  "_comment": "L3-08 tiered retention for wazuh-archives-* (raw events for hunting) in the 500-person design (Wazuh indexer 4.14.x, OpenSearch ISM). Remove this _comment key before sending. Tiers: hot 0-7 d, warm 7-30 d (read-only, merged), day 30: snapshot to l308_cold, day 32: delete from the cluster. Snapshots older than 180 d are removed by a snapshot management policy or cron, not by ISM. Archives exist only if logall_json is yes on the manager AND Filebeat ships archives (L1-02 section 2.7). Archives are 4 to 5 times the alert volume in this design and hold more personal data (every command line, every logon): decide the retention with the client's legal owner and write it down. Apply: curl -k -u admin -X PUT 'https://127.0.0.1:9200/_plugins/_ism/policies/l308-archives-tiered' -H 'Content-Type: application/json' -d @policy.json . Verify with _plugins/_ism/explain/wazuh-archives-* . Repository l308_cold: see L3-08-ism-alerts-policy.json.",
+  "policy": {
+    "description": "L3-08: wazuh-archives hot 7d, warm to 30d, snapshot at 30d, delete from cluster at 32d",
+    "default_state": "hot",
+    "states": [
+      {
+        "name": "hot",
+        "actions": [
+          { "replica_count": { "number_of_replicas": 1 } }
+        ],
+        "transitions": [
+          { "state_name": "warm", "conditions": { "min_index_age": "7d" } }
+        ]
+      },
+      {
+        "name": "warm",
+        "actions": [
+          { "read_only": {} },
+          { "force_merge": { "max_num_segments": 1 } }
+        ],
+        "transitions": [
+          { "state_name": "cold_snapshot", "conditions": { "min_index_age": "30d" } }
+        ]
+      },
+      {
+        "name": "cold_snapshot",
+        "actions": [
+          { "snapshot": { "repository": "l308_cold", "snapshot": "wazuh-archives" } }
+        ],
+        "transitions": [
+          { "state_name": "delete", "conditions": { "min_index_age": "32d" } }
+        ]
+      },
+      {
+        "name": "delete",
+        "actions": [ { "delete": {} } ],
+        "transitions": []
+      }
+    ],
+    "ism_template": [
+      { "index_patterns": ["wazuh-archives-*"], "priority": 200 }
+    ]
+  }
+}

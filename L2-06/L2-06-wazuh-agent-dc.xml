@@ -1,0 +1,79 @@
+<!--
+  L2-06 : Detecting attacks on Active Directory
+  Wazuh agent configuration for the agent group "domain_controllers" (DC01, agent 001).
+  REPLACES BASE-03/BASE-03-wazuh-agent-dc.xml in that group. Everything BASE-03 collected is still collected.
+
+  What changes compared with BASE-03 and why:
+    1. XPath fix. In the BASE-03 query the 4662 branch sat inside Event/System[...] and tested EventData, which is
+       not a child of System, and it used contains(). The Windows Event Log XPath engine supports only a subset of
+       XPath 1.0 and has no contains()/starts-with(). Result: the branch can never match and DCSync 4662 events were
+       most likely dropped at the agent (rule 100303 blind). Verify in your lab before trusting either version:
+       chapter L2-06 section 3.2.
+       New approach: forward 4662 only when AccessMask is 0x100 (Control Access = an extended right was used).
+       That keeps DCSync (replication extended rights) and drops the bulk of 4662 (reads, 0x10).
+    2. New events: 4697 (service installed), 4698/4702 (scheduled task created/updated), 4648 (explicit
+       credentials), 4723/4724/4725 (password change/reset, account disabled), 4780 (SDProp/AdminSDHolder),
+       4688 (process creation with command line, a fallback where Sysmon is absent), 4673/4674 are NOT added (noise).
+       They need L2-06-Set-L206AuditAdditions.ps1 on DC01.
+    3. FIM on SYSVOL Policies: tells WHAT changed inside a GPO (rule 102653). report_changes stays OFF: GPO files can
+       contain secrets (old GPP cpassword, script arguments) and would be copied into the SIEM.
+
+  Install (Wazuh manager 10.10.10.50, root):
+    cp L2-06-wazuh-agent-dc.xml /tmp/dc.conf
+    /var/ossec/bin/verify-agent-conf -f /tmp/dc.conf
+    cp /var/ossec/etc/shared/domain_controllers/agent.conf /var/ossec/etc/shared/domain_controllers/agent.conf.bak-$(date +%F)
+    install -m 660 -o wazuh -g wazuh /tmp/dc.conf /var/ossec/etc/shared/domain_controllers/agent.conf
+  The agent pulls it within a few minutes (or restart the agent on DC01: Restart-Service WazuhSvc).
+
+  Same open question as BASE-03: the default ossec.conf of the Windows agent already declares the Security channel.
+  How the agent merges two <localfile> blocks with the same <location> (override or two subscriptions, with
+  duplicate events) is NOT verified on 4.14.11. Test: count one known 4769 in wazuh-archives; if it appears twice,
+  remove the Security block from the DC's local ossec.conf. Chapter section 10, uncertain details.
+
+  Tested: XPath syntax checked by reading only, not run. Run the query on DC01 first:
+    Get-WinEvent -LogName Security -FilterXPath "<the query below>" -MaxEvents 5
+-->
+<agent_config>
+
+  <localfile>
+    <location>Security</location>
+    <log_format>eventchannel</log_format>
+    <query>*[System[(EventID=4768 or EventID=4769 or EventID=4770 or EventID=4771 or EventID=4776 or
+      EventID=4624 or EventID=4625 or EventID=4648 or EventID=4672 or
+      EventID=4720 or EventID=4722 or EventID=4723 or EventID=4724 or EventID=4725 or EventID=4738 or
+      EventID=4767 or EventID=4781 or EventID=4741 or EventID=4742 or
+      EventID=4728 or EventID=4729 or EventID=4732 or EventID=4733 or EventID=4756 or EventID=4757 or
+      EventID=4735 or EventID=4737 or EventID=4780 or
+      EventID=5136 or EventID=5137 or EventID=5141 or
+      EventID=4697 or EventID=4698 or EventID=4702 or EventID=4688 or
+      EventID=4719 or EventID=4713 or EventID=4716 or EventID=4739 or EventID=1102)]]
+      or
+      *[System[(EventID=4662)] and EventData[Data[@Name='AccessMask']='0x100']]</query>
+  </localfile>
+
+  <localfile>
+    <location>Microsoft-Windows-PowerShell/Operational</location>
+    <log_format>eventchannel</log_format>
+  </localfile>
+
+  <localfile>
+    <location>Microsoft-Windows-Sysmon/Operational</location>
+    <log_format>eventchannel</log_format>
+  </localfile>
+
+  <!-- KDC events (KDCSVC 201-209 RC4 audit, PAC events) and 7045 live in System. The windows group already
+       collects System (BASE-01); repeated here so the DC never loses it if the windows group changes. If you see
+       duplicates of 7045 in archives, delete this block (same open question as the Security block). -->
+  <localfile>
+    <location>System</location>
+    <log_format>eventchannel</log_format>
+  </localfile>
+
+  <syscheck>
+    <!-- GPO content. realtime: changes arrive in seconds instead of at the next scan. -->
+    <directories realtime="yes" recursion_level="12" check_all="yes" report_changes="no">C:\Windows\SYSVOL\domain\Policies</directories>
+    <!-- Logon scripts that GPOs or user objects may point at. -->
+    <directories realtime="yes" recursion_level="6" check_all="yes" report_changes="no">C:\Windows\SYSVOL\domain\scripts</directories>
+  </syscheck>
+
+</agent_config>

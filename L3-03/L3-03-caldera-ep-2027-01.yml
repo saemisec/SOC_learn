@@ -1,0 +1,50 @@
+# L3-03 : Validation through adversary emulation
+# Caldera adversary profile for the Caldera steps of EP-2027-01 (S01, S02, S03). Chapter section 3.4.
+#
+# This is the shape of a Caldera adversary profile (conf/.../adversaries), kept in the chapter folder as the record
+# of what the exercise ran. It references abilities by id. The ability ids below are PLACEHOLDERS generated for this
+# plan; replace them with the ids from your own Caldera Stockpile (the UI shows the id of each ability). We do not ship
+# ability command bodies here: the discovery/WMI commands are the standard Stockpile abilities, run unchanged.
+#
+# Caldera : Apache Caldera (incubating), v5.x ("Magma" UI). Entered the Apache incubator 2025-12-19; the project was
+#           originally developed at MITRE. Server on the attacker host 10.10.99.5:8888, started with --insecure for the
+#           lab (uses conf/default.yml; do NOT use --insecure outside an isolated lab). Default red user per default.yml.
+# Agent   : Sandcat (the default agent). Deployed to WS01 from the UI "Deploy an agent" panel; group "red"; sleep 30/60.
+#           The agent is a real remote-control channel: kill it at the end of the run (ROE section 6).
+#
+# Mapping to the plan:
+#   S01  C2 beacon           = the Sandcat agent check-in itself (no ability; the beacon IS the agent traffic)
+#   S02  discovery burst     = five discovery abilities, atomic_ordering below, run back-to-back
+#   S03  remote execution    = one WMI remote-process ability from WS01 against WS02
+
+id: a9f3c0e1-2b4d-4c6e-8a10-3f5b7d9e1c20
+name: EP-2027-01 Akira affiliate (lab)
+description: >
+  Discovery and remote-execution subset of the DFIR Report 2026-06-29 behaviours, for detection validation in
+  corp.internal. Credential access, persistence and impact steps are run with Atomic Red Team instead (see the plan).
+objective: 495a9828-cab1-44dd-a0ca-66e58177d8cc   # default "no objective" placeholder
+atomic_ordering:
+  # S02 - discovery burst (T1082, T1482, T1069.002, T1033, T1018)
+  - a5c1e0b4-7f3d-4e2a-9b6c-1d8e3f0a2b41   # System information (systeminfo)
+  - b1d2e3f4-0a1b-4c2d-8e3f-2a4b6c8d0e51   # Domain controller list (nltest /dclist:)
+  - c2e3f4a5-1b2c-4d3e-9f4a-3b5c7d9e1f62   # Domain trusts (nltest /domain_trusts)
+  - d3f4a5b6-2c3d-4e4f-a05b-4c6d8e0f2a73   # Current user groups (whoami /groups)
+  - e4a5b6c7-3d4e-4f50-b16c-5d7e9f1a3b84   # Privileged group members (net group "domain admins" /dom)
+  # S03 - remote execution over WMI (T1047)
+  - f5b6c7d8-4e5f-4061-827d-6e8f0a2b4c95   # WMI remote process creation against a fact-sourced host
+
+# Fact source applied at operation start: supplies the S03 target. Keep it to WS02 only (ROE scope).
+facts:
+  - trait: remote.host.name
+    value: WS02
+  - trait: remote.host.ip
+    value: 10.10.10.22
+
+# Operation settings used for both R1 and R2 (keep identical so the runs compare):
+operation:
+  group: red
+  planner: atomic            # run abilities in the given order, one at a time
+  auto_close: true
+  jitter: "2/8"
+  obfuscator: plain-text     # no evasion: we are measuring detection, not testing AV
+  visibility: 51

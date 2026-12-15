@@ -1,0 +1,41 @@
+{
+  "name": "L3-03 R1 (before) - EP-2027-01 2027-05-06",
+  "versions": {
+    "layer": "4.5",
+    "navigator": "5.3.2",
+    "attack": "20"
+  },
+  "domain": "enterprise-attack",
+  "description": "Coverage of corp.internal against EP-2027-01 BEFORE the gap work. 0=blind 1=logged 2=partial 3=detected. Lab coverage map - CONFIDENTIAL. Built by L3-03-score-run.py from the R1 run.",
+  "sorting": 3,
+  "techniques": [
+    {"techniqueID": "T1071.001", "score": 2, "comment": "EP-2027-01 S01: delayed nightly beacon analytic only", "enabled": true},
+    {"techniqueID": "T1082", "score": 3, "comment": "EP-2027-01 S02: discovery-burst rule 103134", "enabled": true},
+    {"techniqueID": "T1482", "score": 3, "comment": "EP-2027-01 S02: 103134", "enabled": true},
+    {"techniqueID": "T1069.002", "score": 3, "comment": "EP-2027-01 S02: 103134", "enabled": true},
+    {"techniqueID": "T1033", "score": 3, "comment": "EP-2027-01 S02: 103134", "enabled": true},
+    {"techniqueID": "T1047", "score": 1, "comment": "EP-2027-01 S03: raw Sysmon 1 present, no alert (103130 needs the ADMIN$ shape) - GAP", "enabled": true},
+    {"techniqueID": "T1053.005", "score": 3, "comment": "EP-2027-01 S04: 101725", "enabled": true},
+    {"techniqueID": "T1569.002", "score": 3, "comment": "EP-2027-01 S05: 101723", "enabled": true},
+    {"techniqueID": "T1543.003", "score": 3, "comment": "EP-2027-01 S05: 101723", "enabled": true},
+    {"techniqueID": "T1574.001", "score": 1, "comment": "EP-2027-01 S06: raw present, no alert for this procedure, Sysmon 7 not collected - GAP", "enabled": true},
+    {"techniqueID": "T1003.001", "score": 3, "comment": "EP-2027-01 S07: 103230 (and Defender 1116/1117)", "enabled": true},
+    {"techniqueID": "T1003.003", "score": 1, "comment": "EP-2027-01 S08: raw vssadmin present, no CREATE rule - GAP", "enabled": true},
+    {"techniqueID": "T1136.002", "score": 3, "comment": "EP-2027-01 S09: 103135/103136", "enabled": true},
+    {"techniqueID": "T1219", "score": 1, "comment": "EP-2027-01 S10: raw Sysmon 1 present, no RMM rule - GAP", "enabled": true}
+  ],
+  "gradient": {
+    "colors": ["#b3b3b3", "#fde0c5", "#facba6", "#2e8b57"],
+    "minValue": 0,
+    "maxValue": 3
+  },
+  "legendItems": [
+    {"label": "0 blind / not tested", "color": "#b3b3b3"},
+    {"label": "1 logged (data, no alert = GAP)", "color": "#fde0c5"},
+    {"label": "2 partial", "color": "#facba6"},
+    {"label": "3 detected", "color": "#2e8b57"}
+  ],
+  "showTacticRowBackground": true,
+  "tacticRowBackground": "#dddddd",
+  "selectTechniquesAcrossTactics": true
+}

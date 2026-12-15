@@ -1,0 +1,19 @@
+technique,name_v20_1,why_priority_in_corp_internal,source
+T1003.001,OS Credential Dumping: LSASS Memory,credential theft precedes almost every domain compromise in public reports,L3-01 backlog B-018
+T1003.002,OS Credential Dumping: Security Account Manager,local admin hash reuse across workstations,L3-02 section 3.5
+T1003.003,OS Credential Dumping: NTDS,DC01 is the crown jewel,L3-01 backlog B-019
+T1003.006,OS Credential Dumping: DCSync,DC01 is the crown jewel,L2-06
+T1021.001,Remote Services: Remote Desktop Protocol,lateral movement in a flat LAN,L3-02 section 3.8
+T1021.002,Remote Services: SMB/Windows Admin Shares,lateral movement,L3-01 H-2027-005
+T1047,Windows Management Instrumentation,remote execution,L3-01 H-2027-005
+T1053.005,Scheduled Task/Job: Scheduled Task,persistence seen in L3-01 hunts,L3-01 H-2027-001
+T1059.001,Command and Scripting Interpreter: PowerShell,execution,L1-07
+T1098.007,Account Manipulation: Additional Local or Domain Groups,privilege on SRV-LNX01 and in AD,L3-02 section 3.7
+T1136.002,Create Account: Domain Account,persistence,L3-01 H-2027-007
+T1490,Inhibit System Recovery,ransomware final stage,L2-02
+T1558.003,Steal or Forge Kerberos Tickets: Kerberoasting,service accounts in corp.internal,BASE-03 and L2-06
+T1566.001,Phishing: Spearphishing Attachment,initial access,L1-04
+T1572,Protocol Tunneling,egress through SSH,L3-01 H-2027-008
+T1685,Disable or Modify Tools,defense impairment before payload,L3-02 section 3.6
+T1219,Remote Access Tools,RMM abuse,L3-01 backlog B-012
+T1048,Exfiltration Over Alternative Protocol,data theft,L3-01 backlog B-013

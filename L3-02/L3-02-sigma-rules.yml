@@ -1,0 +1,280 @@
+# L3-02 : Detection engineering - Sigma rules written from scratch in chapter sections 3.5 - 3.9 and scenario 4.
+# One document per detection, separated by "---". Detection IDs DE-2027-001 .. DE-2027-006 (ADS: L3-02-ads.md).
+# Wazuh translations (by hand, no Wazuh backend exists): L3-02-wazuh-rules.xml, rule IDs in each description.
+#
+# Spec: Sigma specification 2.1.0. Tooling: sigma-cli 4.1.2, pySigma 2.4.0 (checked Dec 2026).
+# Conversion for backtests on the Wazuh indexer (wazuh-archives-*):
+#   sigma convert -t opensearch -p L3-02-pysigma-wazuh-pipeline.yml L3-02-sigma-rules.yml
+# Local matching against the test events (sigma-cli "match" sub-command, events in Sigma field names):
+#   python3 L3-02-run-tests.py sigma-events --out build/sigma-events
+#   sigma match --product windows --category process_creation -F jsonl -e build/sigma-events/windows_process_creation.jsonl L3-02-sigma-rules.yml
+#
+# ATT&CK tags: v20.1. Tactic tags are written only for tactics whose Sigma tag name is unambiguous. For the v19 split of
+# Defense Evasion (TA0005 Stealth, TA0112 Defense Impairment) the SigmaHQ tag convention was NOT confirmed (chapter 10),
+# so DE-2027-002 carries the technique tag only.
+# Portability rule of this file: prefer contains / startswith / endswith over |re. Lucene (OpenSearch) regex has no \s,
+# no (?i) and no look-around; a |re rule may convert to a different or failing query (chapter section 2.5).
+# Confidence is NOT a Sigma field. It lives in L3-02-detection-inventory.csv and in the Wazuh group l302_conf_*.
+
+title: Credential Hive Saved With Reg.exe
+id: 3f6c2a91-7d4e-4b1a-9c55-0e8b2d7a4f10
+status: test
+description: |
+  reg.exe saves or exports the SAM, SYSTEM or SECURITY hive. With SAM + SYSTEM an attacker can extract local account
+  hashes offline; with SECURITY + SYSTEM, LSA secrets and cached domain credentials. Detection DE-2027-001, Wazuh 103201.
+  The trailing space or quote after the hive name keeps subkeys (hklm\system\currentcontrolset\...) out of the match.
+references:
+  - https://attack.mitre.org/techniques/T1003/002/
+  - L3-02 section 3.5 and ADS DE-2027-001
+author: SOC handbook L3-02
+date: 2027-04-06
+tags:
+  - attack.credential-access
+  - attack.t1003.002
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  selection_img:
+    - Image|endswith: '\reg.exe'
+    - OriginalFileName: 'reg.exe'
+  selection_action:
+    CommandLine|contains:
+      - ' save '
+      - ' export '
+  selection_hive:
+    CommandLine|contains:
+      - 'hklm\sam '
+      - 'hklm\sam"'
+      - 'hklm\system '
+      - 'hklm\system"'
+      - 'hklm\security '
+      - 'hklm\security"'
+      - 'hkey_local_machine\sam '
+      - 'hkey_local_machine\sam"'
+      - 'hkey_local_machine\system '
+      - 'hkey_local_machine\system"'
+      - 'hkey_local_machine\security '
+      - 'hkey_local_machine\security"'
+  condition: all of selection_*
+falsepositives:
+  - Backup or imaging software that copies the SYSTEM hive (none in the lab; verify parent, account and change ticket)
+level: high
+---
+title: Microsoft Defender Exclusion Added
+id: 8b1d4e07-2c39-4f6a-a1e2-5d9c7b3f6a21
+status: test
+description: |
+  Defender Operational 5007 (configuration changed) whose new value is a path, extension, process or IP exclusion,
+  local or policy key. Detection DE-2027-002, Wazuh 103202.
+  Data caveat: on MDE-managed devices Microsoft announced (MC1227621, 2026) that readable exclusion values stop being
+  stored in the local registry; check whether 5007 still shows the value on such devices.
+references:
+  - https://attack.mitre.org/techniques/T1685/
+  - L3-02 section 3.6 and ADS DE-2027-002
+author: SOC handbook L3-02
+date: 2027-04-06
+tags:
+  - attack.t1685
+logsource:
+  product: windows
+  service: windefend
+detection:
+  selection:
+    EventID: 5007
+    NewValue|contains: '\Microsoft\Windows Defender\Exclusions\'
+  condition: selection
+falsepositives:
+  - Exclusions deployed by GPO or Intune for documented software (SQL Server, backup agents); match against the change ticket
+level: high
+---
+title: Microsoft Defender Broad Exclusion Added
+id: 1c7e9a52-6f04-4d8b-b3a9-2e6f0c8d4b32
+status: test
+description: |
+  Same event as DE-2027-002, but the exclusion covers a drive root, a user-writable folder or an executable/script
+  extension: the shape used to make room for a payload. Wazuh 103203 (child of 103202).
+  Uses |re on purpose (chapter 3.6 shows what the OpenSearch backend does with it).
+references:
+  - L3-02 section 3.6
+author: SOC handbook L3-02
+date: 2027-04-06
+related:
+  - id: 8b1d4e07-2c39-4f6a-a1e2-5d9c7b3f6a21
+    type: similar
+tags:
+  - attack.t1685
+logsource:
+  product: windows
+  service: windefend
+detection:
+  selection:
+    EventID: 5007
+    NewValue|re|i: '\\Windows Defender\\Exclusions\\(Paths\\([A-Z]:\\? |[A-Z]:\\(Users|ProgramData|Windows\\Temp|Temp|PerfLogs)\\)|Extensions\\(exe|dll|ps1|bat|cmd|vbs|js|hta) )'
+  condition: selection
+falsepositives:
+  - Developer workstations with a documented exclusion for a build folder under Users (should be a narrow path, not the profile root)
+level: critical
+---
+title: Linux Account Added To Sudo Admin Or Wheel Group
+id: 5e2b8c13-9a7d-4c60-8f41-7b0d3e6a9c43
+status: test
+description: |
+  usermod, gpasswd or adduser executed with sudo, admin or wheel as one of the arguments (alone or in a comma list).
+  Removal (gpasswd -d / --delete) is filtered. Detection DE-2027-003, Wazuh 103210 / 103211.
+  One Sigma event = one auditd record (BASE-02). Wazuh groups the records of one event, so the pipeline drops the
+  "type" condition (L3-02-pysigma-wazuh-pipeline.yml).
+references:
+  - https://attack.mitre.org/techniques/T1098/007/
+  - L3-02 section 3.7 and ADS DE-2027-003
+author: SOC handbook L3-02
+date: 2027-04-06
+tags:
+  - attack.persistence
+  - attack.privilege-escalation
+  - attack.t1098.007
+logsource:
+  product: linux
+  service: auditd
+detection:
+  selection_tool:
+    type: 'EXECVE'
+    a0|endswith:
+      - 'usermod'
+      - 'gpasswd'
+      - 'adduser'
+  selection_group:
+    - a1|re: '^(.*,)?(sudo|admin|wheel)(,.*)?$'
+    - a2|re: '^(.*,)?(sudo|admin|wheel)(,.*)?$'
+    - a3|re: '^(.*,)?(sudo|admin|wheel)(,.*)?$'
+    - a4|re: '^(.*,)?(sudo|admin|wheel)(,.*)?$'
+    - a5|re: '^(.*,)?(sudo|admin|wheel)(,.*)?$'
+  filter_remove:
+    - a1:
+        - '-d'
+        - '--delete'
+    - a2:
+        - '-d'
+        - '--delete'
+  condition: all of selection_* and not filter_remove
+falsepositives:
+  - Provisioning by configuration management (Ansible, cloud-init) under a documented automation account
+level: medium
+---
+title: Remote Desktop Enabled Through The Registry
+id: 9d4a6f28-3b1e-4a7c-9e05-6c2f8b0d1a54
+status: test
+description: |
+  fDenyTSConnections set to 0 in the Terminal Server key, or in the policy key by something other than the Group
+  Policy service. In corp.internal RDP on workstations is managed only by GPO (assumption of this chapter), so a local
+  change is an exception. Detection DE-2027-004, Wazuh 103220 / 103221.
+references:
+  - https://attack.mitre.org/techniques/T1021/001/
+  - L3-02 section 3.8 and ADS DE-2027-004
+author: SOC handbook L3-02
+date: 2027-04-07
+tags:
+  - attack.lateral-movement
+  - attack.t1021.001
+logsource:
+  category: registry_set
+  product: windows
+detection:
+  selection_ts:
+    TargetObject|endswith: '\Control\Terminal Server\fDenyTSConnections'
+    Details: 'DWORD (0x00000000)'
+  selection_policy:
+    TargetObject|endswith: '\Policies\Microsoft\Windows NT\Terminal Services\fDenyTSConnections'
+    Details: 'DWORD (0x00000000)'
+  filter_gpo:
+    Image|endswith: '\svchost.exe'
+    TargetObject|contains: '\Policies\'
+  condition: (selection_ts or selection_policy) and not filter_gpo
+falsepositives:
+  - Administrator enabling RDP on a server through System Properties (SystemPropertiesRemote.exe) - should carry a change ticket
+level: medium
+---
+title: Process Memory Dump Via Comsvcs.dll
+id: 2a8f5c34-7e6b-4d19-b2c8-0f3e9a1d7b65
+status: test
+description: |
+  rundll32 calls the MiniDump export of comsvcs.dll (by name or by ordinal 24). Built-in Windows DLL used to dump LSASS
+  without bringing a tool. The command line does not show which process is dumped: pair with Sysmon 10 on lsass
+  (L2-06) for the target. Detection DE-2027-005, Wazuh 103230.
+references:
+  - https://attack.mitre.org/techniques/T1003/001/
+  - L3-02 section 3.9 and ADS DE-2027-005
+author: SOC handbook L3-02
+date: 2027-04-07
+tags:
+  - attack.credential-access
+  - attack.t1003.001
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  selection_img:
+    - Image|endswith: '\rundll32.exe'
+    - OriginalFileName: 'RUNDLL32.EXE'
+  selection_dll:
+    CommandLine|contains: 'comsvcs'
+  selection_func:
+    CommandLine|contains:
+      - 'minidump'
+      - '#24'
+      - '#+24'
+      - '#-4294967272'
+  condition: all of selection_*
+falsepositives:
+  - None known. Windows Error Reporting uses WerFault.exe, not comsvcs.dll
+level: high
+---
+title: Encoded PowerShell Command Outside The Approved Inventory Agent
+id: 6f3b0d91-4a2c-4e8f-9d17-3c5a7e2b8f76
+status: test
+description: |
+  Redesign of L1-07 rule 101705 (scenario of chapter section 4). PowerShell with -EncodedCommand in any accepted
+  abbreviation and with "-" or "/" (windash), minus exactly one approved source: the CORP-IT inventory task
+  (CHG-2027-026) running as SYSTEM from Task Scheduler with its exact blob. Detection DE-2027-006.
+  Wazuh: 101705 stays the base; children 103250 (approved, level 3), 103251 (Task Scheduler + SYSTEM, level 12),
+  103252 (WMI/WinRM parent, level 13).
+  Sigma has no "full string equals" for a command line whose rendering is uncertain, so the filter uses endswith on
+  the blob: an attacker who APPENDS to the approved script still matches (TP-MIMIC). The Wazuh version is anchored
+  at both ends.
+references:
+  - L1-07 rule 101705
+  - L3-02 section 4 and ADS DE-2027-006
+author: SOC handbook L3-02
+date: 2027-04-14
+tags:
+  - attack.execution
+  - attack.t1059.001
+  - attack.t1027.010
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  selection_img:
+    - Image|endswith:
+        - '\powershell.exe'
+        - '\pwsh.exe'
+    - OriginalFileName:
+        - 'PowerShell.EXE'
+        - 'pwsh.dll'
+  selection_enc:
+    CommandLine|windash|contains:
+      - ' -e '
+      - ' -en '
+      - ' -enc '
+      - ' -enco'
+      - ' -ec '
+  filter_inventory:
+    User: 'NT AUTHORITY\SYSTEM'
+    ParentCommandLine|contains: '-s Schedule'
+    CommandLine|contains: ' -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand '
+    CommandLine|endswith: ' -EncodedCommand JgAgACcAQwA6AFwAUAByAG8AZwByAGEAbQAgAEYAaQBsAGUAcwBcAEMAbwByAHAASQBuAHYAZQBuAHQAbwByAHkAXABpAG4AdgAuAHAAcwAxACcA'
+  condition: all of selection_* and not filter_inventory
+falsepositives:
+  - Management agents and vendor installers that use -EncodedCommand; each needs its own exact-blob filter with owner and expiry
+  - Helpdesk shortcut of CORP\it.admin (open change CHG-2027-031 to replace it with -File)
+level: medium

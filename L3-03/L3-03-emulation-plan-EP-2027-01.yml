@@ -1,0 +1,156 @@
+# L3-03 : Validation through adversary emulation
+# Emulation plan EP-2027-01 : a DETECTION-VALIDATION matrix (chapter section 3.2).
+#
+# Purpose of this file (defensive): list the ~10 techniques we validate, for each the published test we run as the
+# stimulus, the raw telemetry it should leave, and the detection that should fire. It is the contract of the exercise
+# and the input of the scorer (L3-03-score-run.py). It is NOT an operator runbook: each step names a PUBLIC test by its
+# catalog identity (Atomic Red Team test name, or a Caldera ability id) and we run that test unchanged with its own
+# published tooling. We do not write attack commands here; the tool's own documentation carries them.
+#
+# Source CTI : The DFIR Report, "From Bing Search to Ransomware: Bumblebee and AdaptixC2 Deliver Akira", 2026-06-29
+#              (the same report hunted in L3-01 section 4; behaviour table L3-01 section 4.3).
+# ATT&CK     : Enterprise v20.1. Lab : corp.internal (L1-03 as-built 1.0). Emulation host 10.10.99.5.
+# Runs       : R1 = 2027-05-06 (baseline, "before")    R2 = 2027-06-07 (re-test, "after"). Same plan both runs.
+#
+# Safety : lab only, snapshot pre_L303_<date> first (L1-03-pve-snapshots.sh). ROE in L3-03-emulation-roe.md.
+#          Every test is run exactly as published, then cleaned up with the tool's own cleanup. Nothing leaves the lab.
+#          Credential-material artefacts (e.g. a memory dump) stay on the host and are destroyed by the test cleanup.
+#
+# score  : 3 detected (expected alert within grace_min)  2 partial (part of it, wrong/unspecific, or delayed analytic)
+#          1 logged (raw event in archives, no useful alert)  0 blind (no telemetry)  NA not_tested
+# marker : each run is wrapped by a canary cmd.exe echo "L303-EMU-<step>-<utc>" so test alerts are separable (rule 103300).
+
+plan:
+  id: EP-2027-01
+  name: Akira affiliate behaviours (DFIR Report 2026-06-29), lab validation
+  attack_version: "20.1"
+  owner: detection-engineer (you)
+  aggregation: "technique score = MIN over the steps that exercise it"
+
+steps:
+
+  - id: S01
+    name: C2 beacon over HTTP
+    techniques: [T1071.001]
+    tool: caldera
+    stimulus: "Sandcat agent, HTTP contact, periodic sleep (see L3-03-caldera-ep-2027-01.yml)"
+    host: WS01
+    expected_telemetry: "Zeek conn/http 10.10.10.21 -> 10.10.99.5:8888; Sysmon 1 and 3 for the agent process"
+    telemetry_query: 'agent.name:{host} AND data.win.system.eventID:3 AND data.win.eventdata.destinationPort:8888'
+    expected_rules: [103120]          # nightly beacon analytic (L3-01 H-2027-003)
+    new_rule_since_R2: [103350]       # a lower-confidence near-real-time beacon tier, added after R1
+    grace_min: 10
+    delayed_hours: 26
+
+  - id: S02
+    name: Discovery burst by one account
+    techniques: [T1082, T1482, T1069.002, T1033]
+    tool: caldera
+    stimulus: "five discovery abilities in one minute through the agent (host/domain/trust/group enumeration)"
+    host: WS01
+    expected_telemetry: "Sysmon 1 for the published discovery utilities, parent powershell.exe"
+    telemetry_query: 'agent.name:{host} AND data.win.system.eventID:1 AND data.win.eventdata.originalFileName:(nltest.exe OR whoami.exe OR systeminfo.exe OR net.exe)'
+    expected_rules: [103134]
+    grace_min: 10
+
+  - id: S03
+    name: Remote execution over WMI
+    techniques: [T1047]
+    tool: caldera
+    stimulus: "remote process creation ability from WS01 to WS02 over DCOM (Caldera ability)"
+    host: WS02
+    prerequisite: "L3-01-Invoke-ScenarioSeed.ps1 -Part Target on WS02 (opens the WMI firewall group); -Part Remove after"
+    expected_telemetry: "WS02 Sysmon 1 parent WmiPrvSE.exe; WS02 Security 4624 logon type 3 from 10.10.10.21"
+    telemetry_query: 'agent.name:{host} AND data.win.system.eventID:1 AND data.win.eventdata.parentImage:*WmiPrvSE.exe'
+    expected_rules: []                # the L3-01 rule 103130 needs the ADMIN$ output shape, not produced here -> gap
+    new_rule_since_R2: [103320]       # generic WmiPrvSE->interpreter child, added after R1
+    grace_min: 10
+
+  - id: S04
+    name: Scheduled task persistence
+    techniques: [T1053.005]
+    tool: atomic
+    stimulus: {technique: T1053.005, test_name: "Scheduled task Local"}
+    host: WS01
+    expected_telemetry: "Security 4698 with TaskContent; Sysmon 1 schtasks.exe"
+    telemetry_query: 'agent.name:{host} AND data.win.system.eventID:4698'
+    expected_rules: [101725]
+    grace_min: 10
+    cleanup_delay_sec: 300            # deleting a task < 2 min after creation would itself trip 103132
+
+  - id: S05
+    name: Command run as a Windows service
+    techniques: [T1569.002, T1543.003]
+    tool: atomic
+    stimulus: {technique: T1569.002, test_name: "Execute a Command as a Service"}
+    host: WS02
+    expected_telemetry: "System 7045; Sysmon 1 sc.exe; Sysmon 1 services.exe -> child"
+    telemetry_query: 'agent.name:{host} AND data.win.system.eventID:7045'
+    expected_rules: [101723]
+    grace_min: 10
+    cleanup_delay_sec: 300
+
+  - id: S06
+    name: Signed binary loads a DLL from a user-writable path
+    techniques: [T1574.001]
+    tool: atomic
+    stimulus: {technique: T1574.001, test_name: "DLL Search Order Hijacking - amsi.dll"}
+    host: WS02
+    expected_telemetry: "Sysmon 1 for the host binary of the test; Sysmon 7 DLL load from the user folder"
+    telemetry_query: 'agent.name:{host} AND data.win.system.eventID:1 AND data.win.eventdata.commandLine:*amsi*'
+    expected_rules: []                # 103138 covers the consent.exe auto-elevate shape, NOT this test's host binary -> gap at R1
+    new_rule_since_R2: [103340]       # the DLL-load half, needs the Sysmon ImageLoad fragment (data gap + rule gap closed after R1)
+    grace_min: 10
+    cleanup_delay_sec: 300
+
+  - id: S07
+    name: Credential store access via a signed system DLL
+    techniques: [T1003.001]
+    tool: atomic
+    stimulus: {technique: T1003.001, test_name: "Dump LSASS.exe Memory using comsvcs.dll"}
+    host: WS02
+    expected_telemetry: "Sysmon 1 command line with the module string; Sysmon 10 on lsass (L2-06 fragment); Defender 1116/1117"
+    telemetry_query: 'agent.name:{host} AND data.win.system.eventID:1 AND data.win.eventdata.commandLine:*comsvcs*'
+    expected_rules: [103230]          # L3-02 DE-2027-005
+    grace_min: 10
+    cleanup_delay_sec: 300
+    note: "Keep Defender ON. If Defender blocks the test, its 1116/1117 is itself a valid detection and the step still scores."
+
+  - id: S08
+    name: NTDS database copy on the domain controller
+    techniques: [T1003.003]
+    tool: atomic
+    stimulus: {technique: T1003.003, test_name: "Create Volume Shadow Copy with vssadmin"}
+    host: DC01
+    prerequisite: "run only on a DC01 snapshot you will roll back; this writes to the DC. Scope approved in the ROE."
+    expected_telemetry: "DC01 Sysmon 1 vssadmin.exe create shadow"
+    telemetry_query: 'agent.name:{host} AND data.win.system.eventID:1 AND data.win.eventdata.originalFileName:VSSADMIN.EXE'
+    expected_rules: []                # no shadow-copy-CREATE rule exists (102213 is about DELETE) -> gap, L3-01 backlog B-019
+    new_rule_since_R2: [103330]       # vssadmin create shadow on a DC, added after R1
+    grace_min: 10
+
+  - id: S09
+    name: New domain account with a service-like name
+    techniques: [T1136.002]   # the published test only creates the account (4720); it does not add it to a group, so T1098.007 is NA here
+    tool: atomic
+    stimulus: {technique: T1136.002, test_name: "Create a new Domain Account using PowerShell"}
+    host: DC01
+    prerequisite: "DC01 snapshot; the account is removed by the test cleanup"
+    expected_telemetry: "DC01 Security 4720; if added to a privileged group, 4728/4756"
+    telemetry_query: 'agent.name:{host} AND data.win.system.eventID:4720'
+    expected_rules: [103135, 103136]  # L3-01 H-2027-007 (and 100304 if it lands in a Tier 0 group)
+    grace_min: 10
+
+  - id: S10
+    name: Remote Access Tool used as C2
+    techniques: [T1219]
+    tool: atomic
+    stimulus: {technique: T1219, test_name: "RustDesk Files Detected Test on Windows"}
+    host: WS01
+    expected_telemetry: "Sysmon 1 for the RMM binary; Sysmon 11 file writes; (if run as a service) System 7045"
+    telemetry_query: 'agent.name:{host} AND data.win.system.eventID:1 AND data.win.eventdata.originalFileName:*rustdesk*'
+    expected_rules: []                # no RMM rule exists -> gap, L3-01 backlog B-012
+    new_rule_since_R2: [103360]       # known-RMM-binary list rule, added after R1
+    grace_min: 10
+    max_score: "2"                    # analyst cap: 103360 is list-bound, so even when it fires, coverage is "fair" not
+                                      # "good". The scorer caps the mechanical 3 to 2 and records this reason (section 3.8).

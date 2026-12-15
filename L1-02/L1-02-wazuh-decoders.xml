@@ -1,0 +1,88 @@
+<!--
+  L1-02 : SIEM and the log pipeline
+  Custom Wazuh decoders: MikroTik RouterOS 7 (firewall log lines, login failure / success)
+  and a generic SIEM heartbeat line used to prove the whole pipeline end to end.
+
+  Built for: Wazuh 4.14.11 manager (XML decoders). Wazuh 5.0 (RC at the time of writing) uses a new
+  YAML-based engine; these XML decoders do NOT carry over to 5.0 as they are.
+
+  Install on the Wazuh manager (10.10.10.50):
+    cp L1-02-wazuh-decoders.xml /var/ossec/etc/decoders/
+    chown wazuh:wazuh /var/ossec/etc/decoders/L1-02-wazuh-decoders.xml
+    chmod 660 /var/ossec/etc/decoders/L1-02-wazuh-decoders.xml
+    /var/ossec/bin/wazuh-analysisd -t && systemctl restart wazuh-manager
+  Test before restart (the tool reads the files on disk for each new session):
+    /var/ossec/bin/wazuh-logtest      then paste lines from L1-02-sample-logs.txt
+
+  Design notes
+  - The decoders do NOT rely on the syslog header. RouterOS puts "topic,topic" and the log-prefix
+    between the host and the message ("MikroTik firewall,info ATK-SEG forward: ..."), and how the
+    Wazuh pre-decoder splits that header was not verified for 4.14. So the prematch looks for text
+    that is always in the message body ("forward: in:ether3 out:ether2,").
+  - Not verified on a live 4.14.11 manager: whether a prematch-only decoder is tried when the
+    pre-decoder has extracted a program_name (a 2026 community report describes the opposite case,
+    an empty program_name, needing <program_name type="pcre2">^$</program_name>).
+    If wazuh-logtest Phase 2 says "No decoder matched" for these lines, look at Phase 1:
+    - program_name shown  -> enable the ALTERNATIVE block at the end with that exact value.
+    - program_name empty  -> add <program_name type="pcre2">^$</program_name> to the decoder.
+  - FW01 (OPNsense) needs NO custom decoder: its filterlog lines are decoded by the built-in "pf"
+    decoder. Send them in BSD (RFC 3164) format; see chapter section 3.6.
+  - Field names: srcip, dstip, srcport, dstport, protocol, srcuser/dstuser are Wazuh static fields
+    (they appear as data.srcip etc. in alerts and work with same_srcip in rules). Everything else
+    (chain, in_if, out_if, conn_state, srcmac, proto_detail, login_service, hb_source, hb_seq) is a dynamic
+    field and appears as data.<name>.
+  - type="pcre2" in <prematch> and <regex> requires Wazuh 4.3 or later.
+-->
+
+<!-- ===================== MikroTik firewall (action=log) ===================== -->
+<!-- Sample (as received by remoted, RouterOS 7.x, remote-log-format=syslog):
+Dec 14 07:20:05 MikroTik firewall,info ATK-SEG forward: in:ether3 out:ether2, connection-state:new src-mac 08:00:27:5a:99:05, proto TCP (SYN), 10.10.99.5:40208->10.10.10.21:445, len 60
+  ICMP has no ports; the port groups are optional:
+Dec 14 07:20:01 MikroTik firewall,info ATK-SEG forward: in:ether3 out:ether2, connection-state:new src-mac 08:00:27:5a:99:05, proto ICMP (type 8, code 0), 10.10.99.5->10.10.10.21, len 84
+-->
+<decoder name="mikrotik-fw">
+  <prematch type="pcre2">(?:forward|input|output|srcnat|dstnat|prerouting|postrouting): in:\S+ out:</prematch>
+  <regex type="pcre2">(forward|input|output|srcnat|dstnat|prerouting|postrouting): in:(\S+) out:([^,]+),(?: connection-state:([^\s,]+))?(?: src-mac ([0-9a-fA-F:]{17}),)? proto (\w+)(?: \(([^)]*)\))?, ([0-9.]+)(?::(\d+))?->([0-9.]+)(?::(\d+))?</regex>
+  <order>chain, in_if, out_if, conn_state, srcmac, protocol, proto_detail, srcip, srcport, dstip, dstport</order>
+</decoder>
+
+<!-- ===================== MikroTik login failure / success ===================== -->
+<!-- Samples (RouterOS 7.x; exact wording to be verified on your build):
+Dec 14 07:31:02 MikroTik system,error,critical login failure for user admin from 10.10.99.5 via ssh
+Dec 14 07:31:40 MikroTik system,info,account user admin logged in from 10.10.99.5 via ssh
+-->
+<decoder name="mikrotik-login-fail">
+  <prematch type="pcre2">login failure for user \S+ from </prematch>
+  <regex type="pcre2">login failure for user (\S+) from ([0-9a-fA-F.:]+) via (\S+)</regex>
+  <order>dstuser, srcip, login_service</order>
+</decoder>
+
+<decoder name="mikrotik-login-ok">
+  <prematch type="pcre2">user \S+ logged in from </prematch>
+  <regex type="pcre2">user (\S+) logged in from ([0-9a-fA-F.:]+) via (\S+)</regex>
+  <order>dstuser, srcip, login_service</order>
+</decoder>
+
+<!-- ===================== SIEM heartbeat (any source) ===================== -->
+<!-- One line every 5 minutes from each syslog source. The text is fixed by us, so the decoder is exact.
+Dec 14 07:35:00 MikroTik script,info SIEM-HEARTBEAT src=MikroTik seq=8812
+-->
+<decoder name="siem-heartbeat">
+  <prematch type="pcre2">SIEM-HEARTBEAT src=</prematch>
+  <regex type="pcre2">SIEM-HEARTBEAT src=(\S+)(?: seq=(\d+))?</regex>
+  <order>hb_source, hb_seq</order>
+</decoder>
+
+<!-- ===================== ALTERNATIVE (disabled) =====================
+  Use only if wazuh-logtest Phase 1 shows a program_name for MikroTik lines and Phase 2 finds no decoder.
+  Replace PROGRAM_NAME_FROM_PHASE1 with the exact value, keep the same decoder name so the rules
+  in L1-02-wazuh-rules.xml (decoded_as mikrotik-fw) keep working, and delete the prematch-only
+  version above to avoid two decoders with one name.
+
+<decoder name="mikrotik-fw">
+  <program_name>PROGRAM_NAME_FROM_PHASE1</program_name>
+  <prematch type="pcre2">(?:forward|input|output|srcnat|dstnat|prerouting|postrouting): in:\S+ out:</prematch>
+  <regex type="pcre2">(forward|input|output|srcnat|dstnat|prerouting|postrouting): in:(\S+) out:([^,]+),(?: connection-state:([^\s,]+))?(?: src-mac ([0-9a-fA-F:]{17}),)? proto (\w+)(?: \(([^)]*)\))?, ([0-9.]+)(?::(\d+))?->([0-9.]+)(?::(\d+))?</regex>
+  <order>chain, in_if, out_if, conn_state, srcmac, protocol, proto_detail, srcip, srcport, dstip, dstport</order>
+</decoder>
+-->

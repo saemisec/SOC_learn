@@ -1,0 +1,31 @@
+# L2-06 : Detecting attacks on Active Directory - Suricata rules (SID range 1130060-1130069, project range 1130000-1139999)
+#
+# Target: Suricata 7.x in Security Onion 2.4.211 (lab baseline; SO 2.4 is EOL since 2026-10-01, see chapter 10.1).
+# Load: the same single method as L1-05 / L2-05 (Administration > Configuration > idstools / local rules).
+# Offline test first (SRV-LNX01 or ANL01):
+#   suricata -r l206.pcap -S L2-06-suricata.rules -k none -l /tmp/l206-suri && jq -c 'select(.event_type=="alert")' /tmp/l206-suri/eve.json
+# Not executed by the author.
+#
+# Visibility limits (read before trusting a silence):
+#   - DCE/RPC bind and request headers (interface UUID, opnum) are readable even when the RPC stub is sealed
+#     (packet privacy), so the DRSUAPI rule works against DCSync over RPC/TCP. Believed correct; verify with a pcap.
+#   - SVCCTL normally runs over SMB named pipe \svcctl. With SMB3 encryption (default for some shares and when
+#     "encrypt data" is set) Suricata sees only encrypted SMB and rule 1130061 stays silent. Zeek dce_rpc.log has the same limit.
+#   - The sensor sees only what the OVS mirror copies: LAN traffic (L1-03). Traffic routed through MikroTik from
+#     10.10.99.0/24 to the DC is seen on the LAN side.
+#
+# ATT&CK v20.1 : T1003.006 OS Credential Dumping: DCSync, T1569.002 Service Execution, T1021.002 SMB/Windows Admin
+#                Shares, T1078.002 Valid Accounts: Domain Accounts.
+
+# 1130060 - DRSGetNCChanges (DRSUAPI opnum 3) sent to the DC by a host that is not a DC. The lab has one DC,
+#   so ANY source other than 10.10.10.10 is a non-DC. At a client: replace !10.10.10.10 with a DC address group
+#   and add the Entra Connect / sync server as an exception (it replicates by design).
+alert dcerpc !10.10.10.10 any -> 10.10.10.10 any (msg:"L2-06 DRSUAPI DRSGetNCChanges from non-DC host (possible DCSync)"; flow:established,to_server; dcerpc.iface:e3514235-4b06-11d1-ab04-00c04fc2dcd2; dcerpc.opnum:3; threshold:type limit, track by_src, count 1, seconds 300; classtype:credential-theft; metadata:attack_id T1003.006, chapter L2-06; sid:1130060; rev:1;)
+
+# 1130061 - RCreateServiceW (SVCCTL opnum 12) to the DC. Remote service creation on a DC is rare: patching and
+#   agent deployment do it, from known management hosts. INC-2027-006: six of these from 10.10.99.5 between 09:46 and 09:58.
+alert dcerpc any any -> 10.10.10.10 any (msg:"L2-06 SVCCTL RCreateServiceW to domain controller (remote service creation)"; flow:established,to_server; dcerpc.iface:367abb81-9844-35f1-ad32-98f038001003; dcerpc.opnum:12; threshold:type limit, track by_src, count 1, seconds 120; classtype:attempted-admin; metadata:attack_id T1569.002, attack_id T1021.002, chapter L2-06; sid:1130061; rev:1;)
+
+# 1130062 - attacker segment opens Kerberos, LDAP or SMB to the DC. Policy rule for the lab (R-04 of INC-2027-006):
+#   nothing in 10.10.99.0/24 should talk to the DC. One alert per source per 10 minutes (whichever port comes first).
+alert tcp 10.10.99.0/24 any -> 10.10.10.10 [88,389,445,636,3268] (msg:"L2-06 untrusted segment connects to DC01 auth service"; flow:to_server; flags:S,12; threshold:type limit, track by_src, count 1, seconds 600; classtype:policy-violation; metadata:attack_id T1078.002, chapter L2-06; sid:1130062; rev:1;)

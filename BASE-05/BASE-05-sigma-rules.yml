@@ -1,0 +1,148 @@
+# BASE-05 : Traffic analysis for security
+# Sigma rules for the host side and the log side of the lab beacon.
+# Format: Sigma specification 2.x (SigmaHQ), logsource taxonomy as used by SigmaHQ in Dec 2026.
+# Convert with sigma-cli, e.g.:  sigma convert -t <backend> -p <pipeline> BASE-05-sigma-rules.yml
+# (backends and pipelines change; list yours with: sigma list targets / sigma list pipelines)
+# IDs below are random UUIDv4 created for this chapter.
+# ATT&CK mapping: ATT&CK v20 (Enterprise). Tags use the SigmaHQ "attack.tXXXX" style.
+# NOT TESTED by the author against a live SIEM. Test each one against the lab telemetry described in section 3.
+---
+title: BASE-05 LAB - DNS query for the beacon test domain (Sysmon 22)
+id: 6c1f8a2e-5b9d-4c47-9a0e-2f7d3b8e1a51
+status: experimental
+description: |
+  WS02 resolves the lab beacon domain. Exact-match lab indicator, used to prove that Sysmon event 22
+  reaches the SIEM and to pivot from the network view (PCAP) to the process view (Image field).
+references:
+  - BASE-05 chapter, section 3.8
+author: SOC handbook BASE-05
+date: 2026-12-15
+tags:
+  - attack.command-and-control
+  - attack.t1071.001
+logsource:
+  product: windows
+  category: dns_query
+detection:
+  selection:
+    QueryName|endswith: 'cdn-metrics-sync.test'
+  condition: selection
+fields:
+  - Image
+  - QueryName
+  - QueryResults
+  - User
+falsepositives:
+  - None in the lab. Delete the rule when the lab exercise is over.
+level: high
+---
+title: BASE-05 - PowerShell process makes an outbound web connection (Sysmon 3)
+id: 0d4b7e33-91a6-4f2c-8b55-6e1c9a7f2d08
+status: experimental
+description: |
+  powershell.exe or pwsh.exe opens an outbound TCP connection to port 80 or 443 on an address outside the
+  internal ranges. On its own this is a hunting signal: admin scripts, package managers and module
+  updates do the same. It becomes strong when the same host and destination repeat at a regular interval
+  (see BASE-05-beacon-detect.py) or when the destination is rare in the fleet.
+  In the lab the attacker segment 10.10.99.0/24 is "private", so the lab variant below the filter matters.
+references:
+  - BASE-05 chapter, sections 3.8 and 6
+author: SOC handbook BASE-05
+date: 2026-12-15
+tags:
+  - attack.command-and-control
+  - attack.t1071.001
+  - attack.execution
+  - attack.t1059.001
+logsource:
+  product: windows
+  category: network_connection
+detection:
+  selection_img:
+    Image|endswith:
+      - '\powershell.exe'
+      - '\pwsh.exe'
+  selection_net:
+    Initiated: 'true'
+    DestinationPort:
+      - 80
+      - 443
+  filter_internal:
+    DestinationIp|cidr:
+      - '10.0.0.0/8'
+      - '172.16.0.0/12'
+      - '192.168.0.0/16'
+      - '127.0.0.0/8'
+  selection_lab_attacker:
+    DestinationIp|cidr: '10.10.99.0/24'
+  condition: selection_img and selection_net and (not filter_internal or selection_lab_attacker)
+fields:
+  - Image
+  - User
+  - DestinationIp
+  - DestinationPort
+  - DestinationHostname
+falsepositives:
+  - Install-Module / Update-Module, Chocolatey, winget wrappers, vendor admin scripts, Azure / M365 PowerShell modules
+level: low
+---
+title: BASE-05 - Windows PowerShell default User-Agent in proxy logs
+id: 9a2e6f14-3c7b-4d8e-a1f0-5b6c2d9e8f37
+status: experimental
+description: |
+  Invoke-WebRequest and Invoke-RestMethod in Windows PowerShell 5.1 send a User-Agent that ends with
+  "WindowsPowerShell/5.1.<build>". Browsers never do. Seen through a proxy or a Zeek http.log converted to
+  the proxy taxonomy. Over HTTPS without TLS inspection the User-Agent is invisible: use the Sysmon rule.
+references:
+  - BASE-05 chapter, section 2.4
+author: SOC handbook BASE-05
+date: 2026-12-15
+tags:
+  - attack.command-and-control
+  - attack.t1071.001
+logsource:
+  category: proxy
+detection:
+  selection:
+    c-useragent|contains: 'WindowsPowerShell/'
+  condition: selection
+fields:
+  - c-ip
+  - cs-host
+  - c-uri
+  - c-useragent
+falsepositives:
+  - Legitimate admin and deployment scripts. Baseline the hosts and destinations first, then alert on new ones.
+level: low
+---
+title: BASE-05 LAB - TLS server name of the beacon test domain (Zeek ssl.log)
+id: 4e8d1b6a-7f2c-4a93-b0d5-1c9e3a6f7b22
+status: experimental
+description: |
+  Zeek ssl.log server_name equals the lab domain. Network-side twin of the Sysmon 22 rule.
+  Security Onion stores Zeek ssl logs; the field may be mapped to a different name in its index
+  (check one ssl event in your SOC Hunt view before converting).
+references:
+  - BASE-05 chapter, section 3.9
+author: SOC handbook BASE-05
+date: 2026-12-15
+tags:
+  - attack.command-and-control
+  - attack.t1573.002
+logsource:
+  product: zeek
+  service: ssl
+detection:
+  selection:
+    server_name|endswith: 'cdn-metrics-sync.test'
+  condition: selection
+fields:
+  - id.orig_h
+  - id.resp_h
+  - server_name
+  - version
+  - subject
+  - issuer
+falsepositives:
+  - None in the lab.
+level: high

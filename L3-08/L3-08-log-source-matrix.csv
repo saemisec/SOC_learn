@@ -1,0 +1,37 @@
+# L3-08 : SOC engineering and architecture
+# Threat-informed log source matrix and sizing input for the 500-person design (chapter sections 3.3 to 3.5).
+# Read by L3-08-siem-sizing.py. Lines starting with # are ignored.
+#
+# IMPORTANT: events_per_day_per_unit, event_kb and alert_ratio are DESIGN ASSUMPTIONS, not measurements.
+# Replace them with the numbers of a one-week pilot (L3-08-Measure-EventVolume.ps1, L3-08-volume-by-source.py)
+# before you promise a disk size or a license volume to a client.
+#
+# Columns
+#   source_id                 key used by L3-08-use-case-catalog.yml (field "sources")
+#   wazuh_class               workstation | server | network | none  (only for the vendor quick check)
+#   count                     number of units that send this log
+#   events_per_day_per_unit   collected events per unit per day, AFTER agent-side filtering
+#   event_kb                  average size of one event as stored in the indexer (KB, store.size / docs.count)
+#   alert_ratio               share of events that become an indexed alert (rule level >= log_alert_level 3)
+#   archive                   yes = raw events are also indexed (wazuh-archives-*) for hunting
+#   priority                  1 = needed by a P1 use case, 2 = needed by a P2 use case, 3 = context only
+#   phase                     onboarding window in days from project start (0-30, 31-60, 61-90, Q2)
+#   collection                how the data reaches the SIEM
+#   scenarios                 threat scenarios that need this source (; separated)
+#   attack                    ATT&CK v20.1 techniques this source can show (; separated)
+#   question                  the investigation question this source answers
+source_id,wazuh_class,count,events_per_day_per_unit,event_kb,alert_ratio,archive,priority,phase,collection,scenarios,attack,question
+win-dc,server,3,600000,1.5,0.15,yes,1,0-30,Wazuh agent + DC audit policy (BASE-03) + Sysmon,ransomware;credential-theft;bec-phishing,T1078.002;T1110.001;T1558.003;T1003.006;T1098;T1484.001,Who authenticated where and who changed the directory
+win-server,server,34,40000,1.6,0.20,yes,1,0-30,Wazuh agent + audit baseline (BASE-01) + Sysmon,ransomware;credential-theft,T1003.001;T1021.001;T1021.002;T1543.003;T1053.005;T1490;T1486,What ran on the server and who logged on to it
+win-workstation,workstation,520,10000,1.6,0.25,yes,1,0-30,Wazuh agent + audit baseline (BASE-01) + Sysmon by GPO (L1-03),ransomware;bec-phishing;credential-theft,T1566.001;T1204.002;T1059.001;T1053.005;T1547.001;T1003.001;T1071.001,What did the user run and what did it talk to
+exchange,server,2,150000,1.2,0.10,yes,1,31-60,Wazuh agent + message tracking + admin audit log (L1-04),bec-phishing,T1566.001;T1566.002;T1114.003,Who received the message and which mailbox rules changed
+linux-server,server,12,20000,0.9,0.20,yes,2,31-60,Wazuh agent + journald + auditd (BASE-02),ransomware;credential-theft,T1110.001;T1078;T1053.003;T1098.004,Who logged on and what changed on the Linux server
+edge-firewall,network,1,3500000,0.6,0.04,yes,1,0-30,syslog over TCP/TLS through a relay with disk buffer,ransomware;bec-phishing,T1071.001;T1046;T1133;T1048,What left the network and what was blocked
+vpn-gateway,network,1,20000,0.5,0.30,yes,1,0-30,syslog over TCP/TLS,credential-theft,T1133;T1078;T1110.003,Who came in from outside and from where
+web-proxy,network,1,2000000,0.8,0.02,yes,2,31-60,syslog over TCP/TLS,ransomware;bec-phishing,T1071.001;T1105;T1567,Which URL did the host fetch and how much did it send
+branch-router,network,3,100000,0.4,0.05,yes,2,0-30,syslog (MikroTik config from L1-02),ransomware,T1046;T1110.001;T1078,What crossed between segments and who logged on to the router
+hypervisor-backup,server,6,5000,0.7,0.10,yes,1,31-60,syslog or Wazuh agent on the backup server,ransomware,T1490;T1485;T1078,Who touched the backups and the virtual machines
+edr-av,none,1,10000,1.0,1.00,yes,1,0-30,Wazuh agent Defender channel (L1-05) or EDR API,ransomware;bec-phishing,T1204.002;T1685,What did the endpoint protection see and was it switched off
+switch-wifi,network,40,1250,0.4,0.05,yes,3,Q2,syslog,ransomware,T1078;T1200,Which port or access point did the device connect to
+# Not in this file on purpose: the NSM sensor (Security Onion: Suricata, Zeek, PCAP). It has its own storage
+# and is sized from traffic volume, not from EPS (chapter section 3.5).

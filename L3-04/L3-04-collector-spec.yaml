@@ -1,0 +1,52 @@
+# L3-04 : DFIR at enterprise scale - triage collection spec (chapter section 3.6).
+#
+# This is a HUMAN spec for the artifacts to select when you build an offline collector in the Velociraptor GUI
+# (Server Artifacts toolbar -> the Server.Utils.CreateCollector wrapper) OR when you create a triage HUNT over all
+# clients. It is NOT a Velociraptor config file; paste the artifact names and parameters into the builder.
+#
+# Why a defined triage set and not "collect everything": a full image per host does not fit in the scoping hour
+# and drowns you in data (chapter section 2). Triage = the artifacts that answer "did this run, when, by whom,
+# from where", small enough to pull from the whole fleet at once.
+#
+# Velociraptor 0.77.x. The KapeFiles.Targets artifact was renamed/moved out of the built-in set around 0.75; the
+# current triage-targets artifact is Windows.Triage.Targets (from the Velociraptor Triage Artifacts project),
+# with Linux.Triage.UAC for Linux. Confirm the names in your version's artifact list (chapter section 10.4).
+
+collection:
+  name: L3-04-triage
+  description: Fleet triage for the scoping exercise (ticket T-2141)
+  scope: all online clients, split by OS label
+
+  windows:
+    - artifact: Windows.Triage.Targets        # KAPE-style target set (was Windows.KapeFiles.Targets < 0.75)
+      note: pick a SMALL target group (EventLogs, ScheduledTasks, Prefetch, Registry hives, Amcache). Not "everything".
+    - artifact: Windows.System.TaskScheduler
+    - artifact: Windows.Network.Netstat
+    - artifact: Generic.Client.Info
+    - artifact: Custom.Lab.Generic.HashSweep   # L3-04-artifact-hash-sweep.yaml, with your HashList
+    - artifact: Generic.Detection.Yara.Glob    # L3-04-devsync.yar, PathGlob over C:/Users and C:/ProgramData
+
+  linux:
+    - artifact: Linux.Triage.UAC               # UAC-style collection (Linux.Triage project)
+      note: or Linux.Collection.* for a lighter set
+    - artifact: Linux.Sys.Crontab
+    - artifact: Linux.Ssh.AuthorizedKeys
+    - artifact: Generic.Client.Info
+    - artifact: Custom.Lab.Linux.AuthLogSearch # L3-04-artifact-linux-authlog.yaml
+    - artifact: Custom.Lab.Generic.HashSweep
+
+  resource_limits:
+    note: set CPU/ops limits in the builder so triage on a production host does not peg it. In the lab, defaults are fine.
+
+  after:
+    - "Download each collection's zip from the Uploaded Files tab."
+    - "Process EVTX from the Windows zips with Hayabusa (L3-04-run-hayabusa.sh) and Chainsaw."
+    - "Build a super timeline for an affected host with plaso (chapter section 3.7)."
+    - "Merge all of it with L3-04-merge-timeline.py into one UTC timeline."
+
+# KAPE licensing note (chapter section 2.6, 'Mention the licensing of KAPE'):
+#   KAPE is free for government, educational/research and internal company use per Kroll's pages, BUT Kroll
+#   requires an ENTERPRISE LICENSE to use KAPE on a THIRD-PARTY network and/or as part of a PAID engagement.
+#   For client work, either buy that license or use Velociraptor's Windows.Triage.Targets, which is open source
+#   (Apache-2.0) and carries no such restriction. This lab and this handbook use Velociraptor for that reason.
+#   Verify current terms with Kroll before any commercial use (section 10.3).

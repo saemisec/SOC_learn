@@ -1,0 +1,53 @@
+<!--
+  L2-02 : Windows forensics - OPTIONAL change to the shared agent configuration of group "windows" (chapter section 10.2).
+
+  Problem (INC-2027-002): the agent on WS01 was stopped for 33 minutes. With the default
+  <only-future-events>yes</only-future-events>, an eventchannel <localfile> starts at the CURRENT END of the channel
+  when the agent starts again. Events written while the agent was down are never sent.
+  With "no", logcollector continues from its bookmark and sends what was written during the outage.
+  Source: Wazuh localfile reference, option only-future-events (documentation.wazuh.com, current version).
+
+  What this does NOT fix: a log cleared while the agent is down (INC-2027-002) is gone either way.
+  It fixes the common, non-malicious outages: agent crash, upgrade, a service that did not start after a reboot.
+
+  Trade-offs, decide before you change it:
+    - After a long outage the agent sends a burst. On a busy channel this can be thousands of events at once.
+    - The 4.2 documentation says: if the log rotated while logcollector was stopped and the option is "no",
+      reading starts from the beginning of the log. Expect duplicates in that case.
+    - Rule timing: correlation rules with <timeframe> see old events arriving late. Alerts carry the agent
+      receive time in "timestamp"; the event time stays in data.win.system.systemTime. Search on the latter
+      when you reconstruct an outage window.
+
+  Where the channels are defined in this lab:
+    - Microsoft-Windows-Sysmon/Operational : shared agent.conf of group "windows" (BASE-01). Replace that block
+      with the one below. Do NOT keep both: two <localfile> for one channel read it twice.
+      If the BASE-01 block has a <query> element, copy it into the block below unchanged. Only add the option.
+    - Security, System, Application      : the LOCAL ossec.conf of each agent (Wazuh Windows default), not the
+      shared file. Changing them centrally means removing them from every local ossec.conf and defining them here.
+      That is a bigger change. Test it on WS02 first. The Security block below is commented out for that reason.
+
+  Install: Wazuh manager 10.10.10.50, root
+    1. edit /var/ossec/etc/shared/windows/agent.conf, replace the Sysmon <localfile> with the one below
+    2. /var/ossec/bin/verify-agent-conf
+  Test (lab only): on WS02 "sc stop WazuhSvc", run "whoami" twice, wait 2 minutes, "sc start WazuhSvc".
+    Expected with "no": the two Sysmon 1 events for whoami.exe appear in Wazuh after the restart,
+    with data.win.system.systemTime from the outage window. With "yes": they never appear.
+  Built against Wazuh 4.14.11 agent. Not tested in the writing environment.
+-->
+<agent_config os="Windows">
+
+  <localfile>
+    <location>Microsoft-Windows-Sysmon/Operational</location>
+    <log_format>eventchannel</log_format>
+    <only-future-events>no</only-future-events>
+  </localfile>
+
+  <!--
+  <localfile>
+    <location>Security</location>
+    <log_format>eventchannel</log_format>
+    <only-future-events>no</only-future-events>
+  </localfile>
+  -->
+
+</agent_config>

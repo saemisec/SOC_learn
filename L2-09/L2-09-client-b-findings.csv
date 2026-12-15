@@ -1,0 +1,201 @@
+finding_id,host,port,nvt_name,cve,cvss,cvss_vector,qod,solution_type,exposure_override,applicable,impact,fix_id
+F001,B-FW-EDGE,443/tcp,Palo Alto PAN-OS GlobalProtect OS Command Injection (CVE-2024-3400),CVE-2024-3400,10.0,CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H,80,VendorFix,-,yes,total,PANOS-HOTFIX
+F002,B-APP1,8080/tcp,Apache Log4j JNDI Remote Code Execution (Log4Shell),CVE-2021-44228,10.0,CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H,97,VendorFix,-,yes,total,APP1-LOG4J
+F003,B-APP1,8080/tcp,Apache Tomcat Default Servlet Partial PUT RCE,CVE-2025-24813,9.8,CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H,80,VendorFix,-,unverified,total,APP1-TOMCAT
+F004,B-LEGACY1,3389/tcp,Microsoft RDP Remote Code Execution (BlueKeep),CVE-2019-0708,9.8,CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H,95,VendorFix,-,yes,total,LEGACY1-PATCH-ISOLATE
+F005,B-LEGACY1,445/tcp,Microsoft SMBv1 Remote Code Execution (MS17-010),CVE-2017-0144,8.8,CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H,95,VendorFix,-,yes,total,LEGACY1-PATCH-ISOLATE
+F006,B-LEGACY1,general/tcp,Operating System End of Life Detection (Windows Server 2008 R2),-,10.0,-,80,Mitigation,-,yes,total,PRJ-LEGACY1-DECOM
+F007,B-RTR-BR1,8291/tcp,MikroTik RouterOS Winbox Credential Disclosure,CVE-2018-14847,9.1,CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N,80,VendorFix,-,yes,total,ROS-UPGRADE
+F008,B-RTR-BR2,8291/tcp,MikroTik RouterOS Winbox Credential Disclosure,CVE-2018-14847,9.1,CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N,80,VendorFix,-,yes,total,ROS-UPGRADE
+F009,B-RTR-BR3,8291/tcp,MikroTik RouterOS Winbox Credential Disclosure,CVE-2018-14847,9.1,CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N,80,VendorFix,-,yes,total,ROS-UPGRADE
+F010,B-SFTP1,22/tcp,Ubuntu USN OpenSSH Signal Handler Race (regreSSHion),CVE-2024-6387,8.1,CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,UBU2204-FULL-UPGRADE
+F011,B-WEB1,22/tcp,Ubuntu USN OpenSSH Signal Handler Race (regreSSHion),CVE-2024-6387,8.1,CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H,97,VendorFix,internal,yes,total,UBU2204-FULL-UPGRADE
+F012,B-PROXY1,22/tcp,Ubuntu USN OpenSSH Signal Handler Race (regreSSHion),CVE-2024-6387,8.1,CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H,97,VendorFix,internal,yes,total,UBU2204-FULL-UPGRADE
+F013,B-APP1,22/tcp,Ubuntu USN OpenSSH Signal Handler Race (regreSSHion),CVE-2024-6387,8.1,CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,UBU2204-FULL-UPGRADE
+F014,B-DB1,22/tcp,Ubuntu USN OpenSSH Signal Handler Race (regreSSHion),CVE-2024-6387,8.1,CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,UBU2204-FULL-UPGRADE
+F015,B-MON1,22/tcp,Ubuntu USN OpenSSH Signal Handler Race (regreSSHion),CVE-2024-6387,8.1,CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,UBU2204-FULL-UPGRADE
+F016,B-SFTP1,22/tcp,Ubuntu USN OpenSSH ssh-agent PKCS#11 Remote Code Execution,CVE-2023-38408,9.8,CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H,97,VendorFix,-,unverified,total,UBU2204-FULL-UPGRADE
+F017,B-WEB1,22/tcp,Ubuntu USN OpenSSH ssh-agent PKCS#11 Remote Code Execution,CVE-2023-38408,9.8,CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H,97,VendorFix,internal,unverified,total,UBU2204-FULL-UPGRADE
+F018,B-PROXY1,22/tcp,Ubuntu USN OpenSSH ssh-agent PKCS#11 Remote Code Execution,CVE-2023-38408,9.8,CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H,97,VendorFix,internal,unverified,total,UBU2204-FULL-UPGRADE
+F019,B-APP1,22/tcp,Ubuntu USN OpenSSH ssh-agent PKCS#11 Remote Code Execution,CVE-2023-38408,9.8,CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H,97,VendorFix,-,unverified,total,UBU2204-FULL-UPGRADE
+F020,B-DB1,22/tcp,Ubuntu USN OpenSSH ssh-agent PKCS#11 Remote Code Execution,CVE-2023-38408,9.8,CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H,97,VendorFix,-,unverified,total,UBU2204-FULL-UPGRADE
+F021,B-MON1,22/tcp,Ubuntu USN OpenSSH ssh-agent PKCS#11 Remote Code Execution,CVE-2023-38408,9.8,CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H,97,VendorFix,-,unverified,total,UBU2204-FULL-UPGRADE
+F022,B-SFTP1,22/tcp,SSH Prefix Truncation Attack (Terrapin),CVE-2023-48795,5.9,CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:H/A:N,97,VendorFix,-,yes,partial,UBU2204-FULL-UPGRADE
+F023,B-WEB1,22/tcp,SSH Prefix Truncation Attack (Terrapin),CVE-2023-48795,5.9,CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:H/A:N,97,VendorFix,internal,yes,partial,UBU2204-FULL-UPGRADE
+F024,B-PROXY1,22/tcp,SSH Prefix Truncation Attack (Terrapin),CVE-2023-48795,5.9,CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:H/A:N,97,VendorFix,internal,yes,partial,UBU2204-FULL-UPGRADE
+F025,B-APP1,22/tcp,SSH Prefix Truncation Attack (Terrapin),CVE-2023-48795,5.9,CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:H/A:N,97,VendorFix,-,yes,partial,UBU2204-FULL-UPGRADE
+F026,B-DB1,22/tcp,SSH Prefix Truncation Attack (Terrapin),CVE-2023-48795,5.9,CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:H/A:N,97,VendorFix,-,yes,partial,UBU2204-FULL-UPGRADE
+F027,B-MON1,22/tcp,SSH Prefix Truncation Attack (Terrapin),CVE-2023-48795,5.9,CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:H/A:N,97,VendorFix,-,yes,partial,UBU2204-FULL-UPGRADE
+F028,B-SFTP1,general/tcp,Ubuntu USN Linux Kernel nf_tables Use-After-Free,CVE-2024-1086,7.8,CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,UBU2204-FULL-UPGRADE
+F029,B-WEB1,general/tcp,Ubuntu USN Linux Kernel nf_tables Use-After-Free,CVE-2024-1086,7.8,CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,UBU2204-FULL-UPGRADE
+F030,B-PROXY1,general/tcp,Ubuntu USN Linux Kernel nf_tables Use-After-Free,CVE-2024-1086,7.8,CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,UBU2204-FULL-UPGRADE
+F031,B-APP1,general/tcp,Ubuntu USN Linux Kernel nf_tables Use-After-Free,CVE-2024-1086,7.8,CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,UBU2204-FULL-UPGRADE
+F032,B-DB1,general/tcp,Ubuntu USN Linux Kernel nf_tables Use-After-Free,CVE-2024-1086,7.8,CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,UBU2204-FULL-UPGRADE
+F033,B-MON1,general/tcp,Ubuntu USN Linux Kernel nf_tables Use-After-Free,CVE-2024-1086,7.8,CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,UBU2204-FULL-UPGRADE
+F034,B-SFTP1,general/tcp,Ubuntu USN glibc ld.so GLIBC_TUNABLES Overflow (Looney Tunables),CVE-2023-4911,7.8,CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,UBU2204-FULL-UPGRADE
+F035,B-WEB1,general/tcp,Ubuntu USN glibc ld.so GLIBC_TUNABLES Overflow (Looney Tunables),CVE-2023-4911,7.8,CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,UBU2204-FULL-UPGRADE
+F036,B-PROXY1,general/tcp,Ubuntu USN glibc ld.so GLIBC_TUNABLES Overflow (Looney Tunables),CVE-2023-4911,7.8,CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,UBU2204-FULL-UPGRADE
+F037,B-APP1,general/tcp,Ubuntu USN glibc ld.so GLIBC_TUNABLES Overflow (Looney Tunables),CVE-2023-4911,7.8,CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,UBU2204-FULL-UPGRADE
+F038,B-DB1,general/tcp,Ubuntu USN glibc ld.so GLIBC_TUNABLES Overflow (Looney Tunables),CVE-2023-4911,7.8,CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,UBU2204-FULL-UPGRADE
+F039,B-MON1,general/tcp,Ubuntu USN glibc ld.so GLIBC_TUNABLES Overflow (Looney Tunables),CVE-2023-4911,7.8,CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,UBU2204-FULL-UPGRADE
+F040,B-BKP1,general/tcp,Operating System End of Life Detection (CentOS 7),-,10.0,-,80,Mitigation,-,yes,total,PRJ-BKP1-REBUILD
+F041,B-PROXY1,443/tcp,HTTP/2 Rapid Reset Denial of Service,CVE-2023-44487,7.5,CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H,80,VendorFix,-,yes,dos,NGINX-H2
+F042,B-WEB1,80/tcp,PHP CGI Argument Injection (version check),CVE-2024-4577,9.8,CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H,30,VendorFix,-,no,total,PHP-4577-NA
+F043,B-WS001,general/tcp,Microsoft Windows TCP/IP IPv6 Remote Code Execution (missing cumulative update),CVE-2024-38063,9.8,CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,WIN10-LAST-CU
+F044,B-WS002,general/tcp,Microsoft Windows TCP/IP IPv6 Remote Code Execution (missing cumulative update),CVE-2024-38063,9.8,CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,WIN10-LAST-CU
+F045,B-WS003,general/tcp,Microsoft Windows TCP/IP IPv6 Remote Code Execution (missing cumulative update),CVE-2024-38063,9.8,CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,WIN10-LAST-CU
+F046,B-WS004,general/tcp,Microsoft Windows TCP/IP IPv6 Remote Code Execution (missing cumulative update),CVE-2024-38063,9.8,CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,WIN10-LAST-CU
+F047,B-WS005,general/tcp,Microsoft Windows TCP/IP IPv6 Remote Code Execution (missing cumulative update),CVE-2024-38063,9.8,CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,WIN10-LAST-CU
+F048,B-WS006,general/tcp,Microsoft Windows TCP/IP IPv6 Remote Code Execution (missing cumulative update),CVE-2024-38063,9.8,CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,WIN10-LAST-CU
+F049,B-WS007,general/tcp,Microsoft Windows TCP/IP IPv6 Remote Code Execution (missing cumulative update),CVE-2024-38063,9.8,CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,WIN10-LAST-CU
+F050,B-WS008,general/tcp,Microsoft Windows TCP/IP IPv6 Remote Code Execution (missing cumulative update),CVE-2024-38063,9.8,CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,WIN10-LAST-CU
+F051,B-WS009,general/tcp,Microsoft Windows TCP/IP IPv6 Remote Code Execution (missing cumulative update),CVE-2024-38063,9.8,CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,WIN10-LAST-CU
+F052,B-WS010,general/tcp,Microsoft Windows TCP/IP IPv6 Remote Code Execution (missing cumulative update),CVE-2024-38063,9.8,CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,WIN10-LAST-CU
+F053,B-WS011,general/tcp,Microsoft Windows TCP/IP IPv6 Remote Code Execution (missing cumulative update),CVE-2024-38063,9.8,CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,WIN10-LAST-CU
+F054,B-WS012,general/tcp,Microsoft Windows TCP/IP IPv6 Remote Code Execution (missing cumulative update),CVE-2024-38063,9.8,CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,WIN10-LAST-CU
+F055,B-WS013,general/tcp,Microsoft Windows TCP/IP IPv6 Remote Code Execution (missing cumulative update),CVE-2024-38063,9.8,CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,WIN10-LAST-CU
+F056,B-WS014,general/tcp,Microsoft Windows TCP/IP IPv6 Remote Code Execution (missing cumulative update),CVE-2024-38063,9.8,CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,WIN10-LAST-CU
+F057,B-WS015,general/tcp,Microsoft Windows TCP/IP IPv6 Remote Code Execution (missing cumulative update),CVE-2024-38063,9.8,CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,WIN10-LAST-CU
+F058,B-WS016,general/tcp,Microsoft Windows TCP/IP IPv6 Remote Code Execution (missing cumulative update),CVE-2024-38063,9.8,CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,WIN10-LAST-CU
+F059,B-WS017,general/tcp,Microsoft Windows TCP/IP IPv6 Remote Code Execution (missing cumulative update),CVE-2024-38063,9.8,CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,WIN10-LAST-CU
+F060,B-WS018,general/tcp,Microsoft Windows TCP/IP IPv6 Remote Code Execution (missing cumulative update),CVE-2024-38063,9.8,CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,WIN10-LAST-CU
+F061,B-WS019,general/tcp,Microsoft Windows TCP/IP IPv6 Remote Code Execution (missing cumulative update),CVE-2024-38063,9.8,CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,WIN10-LAST-CU
+F062,B-WS020,general/tcp,Microsoft Windows TCP/IP IPv6 Remote Code Execution (missing cumulative update),CVE-2024-38063,9.8,CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,WIN10-LAST-CU
+F063,B-WS021,general/tcp,Microsoft Windows TCP/IP IPv6 Remote Code Execution (missing cumulative update),CVE-2024-38063,9.8,CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,WIN10-LAST-CU
+F064,B-WS022,general/tcp,Microsoft Windows TCP/IP IPv6 Remote Code Execution (missing cumulative update),CVE-2024-38063,9.8,CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,WIN10-LAST-CU
+F065,B-WS023,general/tcp,Microsoft Windows TCP/IP IPv6 Remote Code Execution (missing cumulative update),CVE-2024-38063,9.8,CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,WIN10-LAST-CU
+F066,B-WS024,general/tcp,Microsoft Windows TCP/IP IPv6 Remote Code Execution (missing cumulative update),CVE-2024-38063,9.8,CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,WIN10-LAST-CU
+F067,B-WS025,general/tcp,Microsoft Windows TCP/IP IPv6 Remote Code Execution (missing cumulative update),CVE-2024-38063,9.8,CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,WIN10-LAST-CU
+F068,B-WS001,general/tcp,Microsoft Windows CLFS Driver Elevation of Privilege (missing cumulative update),CVE-2025-29824,7.8,CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,WIN10-LAST-CU
+F069,B-WS002,general/tcp,Microsoft Windows CLFS Driver Elevation of Privilege (missing cumulative update),CVE-2025-29824,7.8,CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,WIN10-LAST-CU
+F070,B-WS003,general/tcp,Microsoft Windows CLFS Driver Elevation of Privilege (missing cumulative update),CVE-2025-29824,7.8,CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,WIN10-LAST-CU
+F071,B-WS004,general/tcp,Microsoft Windows CLFS Driver Elevation of Privilege (missing cumulative update),CVE-2025-29824,7.8,CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,WIN10-LAST-CU
+F072,B-WS005,general/tcp,Microsoft Windows CLFS Driver Elevation of Privilege (missing cumulative update),CVE-2025-29824,7.8,CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,WIN10-LAST-CU
+F073,B-WS006,general/tcp,Microsoft Windows CLFS Driver Elevation of Privilege (missing cumulative update),CVE-2025-29824,7.8,CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,WIN10-LAST-CU
+F074,B-WS007,general/tcp,Microsoft Windows CLFS Driver Elevation of Privilege (missing cumulative update),CVE-2025-29824,7.8,CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,WIN10-LAST-CU
+F075,B-WS008,general/tcp,Microsoft Windows CLFS Driver Elevation of Privilege (missing cumulative update),CVE-2025-29824,7.8,CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,WIN10-LAST-CU
+F076,B-WS009,general/tcp,Microsoft Windows CLFS Driver Elevation of Privilege (missing cumulative update),CVE-2025-29824,7.8,CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,WIN10-LAST-CU
+F077,B-WS010,general/tcp,Microsoft Windows CLFS Driver Elevation of Privilege (missing cumulative update),CVE-2025-29824,7.8,CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,WIN10-LAST-CU
+F078,B-WS011,general/tcp,Microsoft Windows CLFS Driver Elevation of Privilege (missing cumulative update),CVE-2025-29824,7.8,CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,WIN10-LAST-CU
+F079,B-WS012,general/tcp,Microsoft Windows CLFS Driver Elevation of Privilege (missing cumulative update),CVE-2025-29824,7.8,CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,WIN10-LAST-CU
+F080,B-WS013,general/tcp,Microsoft Windows CLFS Driver Elevation of Privilege (missing cumulative update),CVE-2025-29824,7.8,CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,WIN10-LAST-CU
+F081,B-WS014,general/tcp,Microsoft Windows CLFS Driver Elevation of Privilege (missing cumulative update),CVE-2025-29824,7.8,CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,WIN10-LAST-CU
+F082,B-WS015,general/tcp,Microsoft Windows CLFS Driver Elevation of Privilege (missing cumulative update),CVE-2025-29824,7.8,CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,WIN10-LAST-CU
+F083,B-WS016,general/tcp,Microsoft Windows CLFS Driver Elevation of Privilege (missing cumulative update),CVE-2025-29824,7.8,CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,WIN10-LAST-CU
+F084,B-WS017,general/tcp,Microsoft Windows CLFS Driver Elevation of Privilege (missing cumulative update),CVE-2025-29824,7.8,CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,WIN10-LAST-CU
+F085,B-WS018,general/tcp,Microsoft Windows CLFS Driver Elevation of Privilege (missing cumulative update),CVE-2025-29824,7.8,CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,WIN10-LAST-CU
+F086,B-WS019,general/tcp,Microsoft Windows CLFS Driver Elevation of Privilege (missing cumulative update),CVE-2025-29824,7.8,CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,WIN10-LAST-CU
+F087,B-WS020,general/tcp,Microsoft Windows CLFS Driver Elevation of Privilege (missing cumulative update),CVE-2025-29824,7.8,CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,WIN10-LAST-CU
+F088,B-WS021,general/tcp,Microsoft Windows CLFS Driver Elevation of Privilege (missing cumulative update),CVE-2025-29824,7.8,CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,WIN10-LAST-CU
+F089,B-WS022,general/tcp,Microsoft Windows CLFS Driver Elevation of Privilege (missing cumulative update),CVE-2025-29824,7.8,CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,WIN10-LAST-CU
+F090,B-WS023,general/tcp,Microsoft Windows CLFS Driver Elevation of Privilege (missing cumulative update),CVE-2025-29824,7.8,CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,WIN10-LAST-CU
+F091,B-WS024,general/tcp,Microsoft Windows CLFS Driver Elevation of Privilege (missing cumulative update),CVE-2025-29824,7.8,CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,WIN10-LAST-CU
+F092,B-WS025,general/tcp,Microsoft Windows CLFS Driver Elevation of Privilege (missing cumulative update),CVE-2025-29824,7.8,CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,WIN10-LAST-CU
+F093,B-WS001,general/tcp,Operating System End of Life Detection (Windows 10),-,10.0,-,80,Mitigation,-,yes,total,PRJ-WIN11
+F094,B-WS002,general/tcp,Operating System End of Life Detection (Windows 10),-,10.0,-,80,Mitigation,-,yes,total,PRJ-WIN11
+F095,B-WS003,general/tcp,Operating System End of Life Detection (Windows 10),-,10.0,-,80,Mitigation,-,yes,total,PRJ-WIN11
+F096,B-WS004,general/tcp,Operating System End of Life Detection (Windows 10),-,10.0,-,80,Mitigation,-,yes,total,PRJ-WIN11
+F097,B-WS005,general/tcp,Operating System End of Life Detection (Windows 10),-,10.0,-,80,Mitigation,-,yes,total,PRJ-WIN11
+F098,B-WS006,general/tcp,Operating System End of Life Detection (Windows 10),-,10.0,-,80,Mitigation,-,yes,total,PRJ-WIN11
+F099,B-WS007,general/tcp,Operating System End of Life Detection (Windows 10),-,10.0,-,80,Mitigation,-,yes,total,PRJ-WIN11
+F100,B-WS008,general/tcp,Operating System End of Life Detection (Windows 10),-,10.0,-,80,Mitigation,-,yes,total,PRJ-WIN11
+F101,B-WS009,general/tcp,Operating System End of Life Detection (Windows 10),-,10.0,-,80,Mitigation,-,yes,total,PRJ-WIN11
+F102,B-WS010,general/tcp,Operating System End of Life Detection (Windows 10),-,10.0,-,80,Mitigation,-,yes,total,PRJ-WIN11
+F103,B-WS011,general/tcp,Operating System End of Life Detection (Windows 10),-,10.0,-,80,Mitigation,-,yes,total,PRJ-WIN11
+F104,B-WS012,general/tcp,Operating System End of Life Detection (Windows 10),-,10.0,-,80,Mitigation,-,yes,total,PRJ-WIN11
+F105,B-WS013,general/tcp,Operating System End of Life Detection (Windows 10),-,10.0,-,80,Mitigation,-,yes,total,PRJ-WIN11
+F106,B-WS014,general/tcp,Operating System End of Life Detection (Windows 10),-,10.0,-,80,Mitigation,-,yes,total,PRJ-WIN11
+F107,B-WS015,general/tcp,Operating System End of Life Detection (Windows 10),-,10.0,-,80,Mitigation,-,yes,total,PRJ-WIN11
+F108,B-WS016,general/tcp,Operating System End of Life Detection (Windows 10),-,10.0,-,80,Mitigation,-,yes,total,PRJ-WIN11
+F109,B-WS017,general/tcp,Operating System End of Life Detection (Windows 10),-,10.0,-,80,Mitigation,-,yes,total,PRJ-WIN11
+F110,B-WS018,general/tcp,Operating System End of Life Detection (Windows 10),-,10.0,-,80,Mitigation,-,yes,total,PRJ-WIN11
+F111,B-WS019,general/tcp,Operating System End of Life Detection (Windows 10),-,10.0,-,80,Mitigation,-,yes,total,PRJ-WIN11
+F112,B-WS020,general/tcp,Operating System End of Life Detection (Windows 10),-,10.0,-,80,Mitigation,-,yes,total,PRJ-WIN11
+F113,B-WS021,general/tcp,Operating System End of Life Detection (Windows 10),-,10.0,-,80,Mitigation,-,yes,total,PRJ-WIN11
+F114,B-WS022,general/tcp,Operating System End of Life Detection (Windows 10),-,10.0,-,80,Mitigation,-,yes,total,PRJ-WIN11
+F115,B-WS023,general/tcp,Operating System End of Life Detection (Windows 10),-,10.0,-,80,Mitigation,-,yes,total,PRJ-WIN11
+F116,B-WS024,general/tcp,Operating System End of Life Detection (Windows 10),-,10.0,-,80,Mitigation,-,yes,total,PRJ-WIN11
+F117,B-WS025,general/tcp,Operating System End of Life Detection (Windows 10),-,10.0,-,80,Mitigation,-,yes,total,PRJ-WIN11
+F118,B-WS011,general/tcp,7-Zip Mark-of-the-Web Bypass (< 24.09),CVE-2025-0411,7.0,CVSS:3.1/AV:L/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,7ZIP-UPGRADE
+F119,B-WS012,general/tcp,7-Zip Mark-of-the-Web Bypass (< 24.09),CVE-2025-0411,7.0,CVSS:3.1/AV:L/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,7ZIP-UPGRADE
+F120,B-WS013,general/tcp,7-Zip Mark-of-the-Web Bypass (< 24.09),CVE-2025-0411,7.0,CVSS:3.1/AV:L/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,7ZIP-UPGRADE
+F121,B-WS014,general/tcp,7-Zip Mark-of-the-Web Bypass (< 24.09),CVE-2025-0411,7.0,CVSS:3.1/AV:L/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,7ZIP-UPGRADE
+F122,B-WS015,general/tcp,7-Zip Mark-of-the-Web Bypass (< 24.09),CVE-2025-0411,7.0,CVSS:3.1/AV:L/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,7ZIP-UPGRADE
+F123,B-WS016,general/tcp,7-Zip Mark-of-the-Web Bypass (< 24.09),CVE-2025-0411,7.0,CVSS:3.1/AV:L/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,7ZIP-UPGRADE
+F124,B-WS017,general/tcp,7-Zip Mark-of-the-Web Bypass (< 24.09),CVE-2025-0411,7.0,CVSS:3.1/AV:L/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,7ZIP-UPGRADE
+F125,B-WS018,general/tcp,7-Zip Mark-of-the-Web Bypass (< 24.09),CVE-2025-0411,7.0,CVSS:3.1/AV:L/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,7ZIP-UPGRADE
+F126,B-WS019,general/tcp,7-Zip Mark-of-the-Web Bypass (< 24.09),CVE-2025-0411,7.0,CVSS:3.1/AV:L/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,7ZIP-UPGRADE
+F127,B-WS020,general/tcp,7-Zip Mark-of-the-Web Bypass (< 24.09),CVE-2025-0411,7.0,CVSS:3.1/AV:L/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,7ZIP-UPGRADE
+F128,B-WS021,general/tcp,7-Zip Mark-of-the-Web Bypass (< 24.09),CVE-2025-0411,7.0,CVSS:3.1/AV:L/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,7ZIP-UPGRADE
+F129,B-WS022,general/tcp,7-Zip Mark-of-the-Web Bypass (< 24.09),CVE-2025-0411,7.0,CVSS:3.1/AV:L/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,7ZIP-UPGRADE
+F130,B-WS023,general/tcp,7-Zip Mark-of-the-Web Bypass (< 24.09),CVE-2025-0411,7.0,CVSS:3.1/AV:L/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,7ZIP-UPGRADE
+F131,B-WS024,general/tcp,7-Zip Mark-of-the-Web Bypass (< 24.09),CVE-2025-0411,7.0,CVSS:3.1/AV:L/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,7ZIP-UPGRADE
+F132,B-WS025,general/tcp,7-Zip Mark-of-the-Web Bypass (< 24.09),CVE-2025-0411,7.0,CVSS:3.1/AV:L/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,7ZIP-UPGRADE
+F133,B-WS026,general/tcp,7-Zip Mark-of-the-Web Bypass (< 24.09),CVE-2025-0411,7.0,CVSS:3.1/AV:L/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,7ZIP-UPGRADE
+F134,B-WS027,general/tcp,7-Zip Mark-of-the-Web Bypass (< 24.09),CVE-2025-0411,7.0,CVSS:3.1/AV:L/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,7ZIP-UPGRADE
+F135,B-WS028,general/tcp,7-Zip Mark-of-the-Web Bypass (< 24.09),CVE-2025-0411,7.0,CVSS:3.1/AV:L/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,7ZIP-UPGRADE
+F136,B-WS029,general/tcp,7-Zip Mark-of-the-Web Bypass (< 24.09),CVE-2025-0411,7.0,CVSS:3.1/AV:L/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,7ZIP-UPGRADE
+F137,B-WS030,general/tcp,7-Zip Mark-of-the-Web Bypass (< 24.09),CVE-2025-0411,7.0,CVSS:3.1/AV:L/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,7ZIP-UPGRADE
+F138,B-WS031,general/tcp,7-Zip Mark-of-the-Web Bypass (< 24.09),CVE-2025-0411,7.0,CVSS:3.1/AV:L/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,7ZIP-UPGRADE
+F139,B-WS032,general/tcp,7-Zip Mark-of-the-Web Bypass (< 24.09),CVE-2025-0411,7.0,CVSS:3.1/AV:L/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,7ZIP-UPGRADE
+F140,B-WS033,general/tcp,7-Zip Mark-of-the-Web Bypass (< 24.09),CVE-2025-0411,7.0,CVSS:3.1/AV:L/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,7ZIP-UPGRADE
+F141,B-WS034,general/tcp,7-Zip Mark-of-the-Web Bypass (< 24.09),CVE-2025-0411,7.0,CVSS:3.1/AV:L/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,7ZIP-UPGRADE
+F142,B-WS035,general/tcp,7-Zip Mark-of-the-Web Bypass (< 24.09),CVE-2025-0411,7.0,CVSS:3.1/AV:L/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,7ZIP-UPGRADE
+F143,B-WS036,general/tcp,7-Zip Mark-of-the-Web Bypass (< 24.09),CVE-2025-0411,7.0,CVSS:3.1/AV:L/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,7ZIP-UPGRADE
+F144,B-WS037,general/tcp,7-Zip Mark-of-the-Web Bypass (< 24.09),CVE-2025-0411,7.0,CVSS:3.1/AV:L/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,7ZIP-UPGRADE
+F145,B-WS038,general/tcp,7-Zip Mark-of-the-Web Bypass (< 24.09),CVE-2025-0411,7.0,CVSS:3.1/AV:L/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,7ZIP-UPGRADE
+F146,B-WS039,general/tcp,7-Zip Mark-of-the-Web Bypass (< 24.09),CVE-2025-0411,7.0,CVSS:3.1/AV:L/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,7ZIP-UPGRADE
+F147,B-WS040,general/tcp,7-Zip Mark-of-the-Web Bypass (< 24.09),CVE-2025-0411,7.0,CVSS:3.1/AV:L/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,7ZIP-UPGRADE
+F148,B-WS011,general/tcp,7-Zip Zstandard Decompression Integer Underflow (< 24.07),CVE-2024-11477,7.8,CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,7ZIP-UPGRADE
+F149,B-WS012,general/tcp,7-Zip Zstandard Decompression Integer Underflow (< 24.07),CVE-2024-11477,7.8,CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,7ZIP-UPGRADE
+F150,B-WS013,general/tcp,7-Zip Zstandard Decompression Integer Underflow (< 24.07),CVE-2024-11477,7.8,CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,7ZIP-UPGRADE
+F151,B-WS014,general/tcp,7-Zip Zstandard Decompression Integer Underflow (< 24.07),CVE-2024-11477,7.8,CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,7ZIP-UPGRADE
+F152,B-WS015,general/tcp,7-Zip Zstandard Decompression Integer Underflow (< 24.07),CVE-2024-11477,7.8,CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,7ZIP-UPGRADE
+F153,B-WS016,general/tcp,7-Zip Zstandard Decompression Integer Underflow (< 24.07),CVE-2024-11477,7.8,CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,7ZIP-UPGRADE
+F154,B-WS017,general/tcp,7-Zip Zstandard Decompression Integer Underflow (< 24.07),CVE-2024-11477,7.8,CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,7ZIP-UPGRADE
+F155,B-WS018,general/tcp,7-Zip Zstandard Decompression Integer Underflow (< 24.07),CVE-2024-11477,7.8,CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,7ZIP-UPGRADE
+F156,B-WS019,general/tcp,7-Zip Zstandard Decompression Integer Underflow (< 24.07),CVE-2024-11477,7.8,CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,7ZIP-UPGRADE
+F157,B-WS020,general/tcp,7-Zip Zstandard Decompression Integer Underflow (< 24.07),CVE-2024-11477,7.8,CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,7ZIP-UPGRADE
+F158,B-WS021,general/tcp,7-Zip Zstandard Decompression Integer Underflow (< 24.07),CVE-2024-11477,7.8,CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,7ZIP-UPGRADE
+F159,B-WS022,general/tcp,7-Zip Zstandard Decompression Integer Underflow (< 24.07),CVE-2024-11477,7.8,CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,7ZIP-UPGRADE
+F160,B-WS023,general/tcp,7-Zip Zstandard Decompression Integer Underflow (< 24.07),CVE-2024-11477,7.8,CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,7ZIP-UPGRADE
+F161,B-WS024,general/tcp,7-Zip Zstandard Decompression Integer Underflow (< 24.07),CVE-2024-11477,7.8,CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,7ZIP-UPGRADE
+F162,B-WS025,general/tcp,7-Zip Zstandard Decompression Integer Underflow (< 24.07),CVE-2024-11477,7.8,CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,7ZIP-UPGRADE
+F163,B-WS026,general/tcp,7-Zip Zstandard Decompression Integer Underflow (< 24.07),CVE-2024-11477,7.8,CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,7ZIP-UPGRADE
+F164,B-WS027,general/tcp,7-Zip Zstandard Decompression Integer Underflow (< 24.07),CVE-2024-11477,7.8,CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,7ZIP-UPGRADE
+F165,B-WS028,general/tcp,7-Zip Zstandard Decompression Integer Underflow (< 24.07),CVE-2024-11477,7.8,CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,7ZIP-UPGRADE
+F166,B-WS029,general/tcp,7-Zip Zstandard Decompression Integer Underflow (< 24.07),CVE-2024-11477,7.8,CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,7ZIP-UPGRADE
+F167,B-WS030,general/tcp,7-Zip Zstandard Decompression Integer Underflow (< 24.07),CVE-2024-11477,7.8,CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,7ZIP-UPGRADE
+F168,B-WS031,general/tcp,7-Zip Zstandard Decompression Integer Underflow (< 24.07),CVE-2024-11477,7.8,CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,7ZIP-UPGRADE
+F169,B-WS032,general/tcp,7-Zip Zstandard Decompression Integer Underflow (< 24.07),CVE-2024-11477,7.8,CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,7ZIP-UPGRADE
+F170,B-WS033,general/tcp,7-Zip Zstandard Decompression Integer Underflow (< 24.07),CVE-2024-11477,7.8,CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,7ZIP-UPGRADE
+F171,B-WS034,general/tcp,7-Zip Zstandard Decompression Integer Underflow (< 24.07),CVE-2024-11477,7.8,CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,7ZIP-UPGRADE
+F172,B-WS035,general/tcp,7-Zip Zstandard Decompression Integer Underflow (< 24.07),CVE-2024-11477,7.8,CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,7ZIP-UPGRADE
+F173,B-WS036,general/tcp,7-Zip Zstandard Decompression Integer Underflow (< 24.07),CVE-2024-11477,7.8,CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,7ZIP-UPGRADE
+F174,B-WS037,general/tcp,7-Zip Zstandard Decompression Integer Underflow (< 24.07),CVE-2024-11477,7.8,CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,7ZIP-UPGRADE
+F175,B-WS038,general/tcp,7-Zip Zstandard Decompression Integer Underflow (< 24.07),CVE-2024-11477,7.8,CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,7ZIP-UPGRADE
+F176,B-WS039,general/tcp,7-Zip Zstandard Decompression Integer Underflow (< 24.07),CVE-2024-11477,7.8,CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,7ZIP-UPGRADE
+F177,B-WS040,general/tcp,7-Zip Zstandard Decompression Integer Underflow (< 24.07),CVE-2024-11477,7.8,CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H,97,VendorFix,-,yes,total,7ZIP-UPGRADE
+F178,B-ILO1,443/tcp,SSL/TLS: 64-bit Block Size Cipher Suites Supported (SWEET32),CVE-2016-2183,7.5,CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N,98,Mitigation,-,yes,partial,DEV-TLS
+F179,B-ILO2,443/tcp,SSL/TLS: 64-bit Block Size Cipher Suites Supported (SWEET32),CVE-2016-2183,7.5,CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N,98,Mitigation,-,yes,partial,DEV-TLS
+F180,B-UPS1,443/tcp,SSL/TLS: 64-bit Block Size Cipher Suites Supported (SWEET32),CVE-2016-2183,7.5,CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N,98,Mitigation,-,yes,partial,DEV-TLS
+F181,B-PRN1,443/tcp,SSL/TLS: 64-bit Block Size Cipher Suites Supported (SWEET32),CVE-2016-2183,7.5,CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N,98,Mitigation,-,yes,partial,DEV-TLS
+F182,B-PRN2,443/tcp,SSL/TLS: 64-bit Block Size Cipher Suites Supported (SWEET32),CVE-2016-2183,7.5,CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N,98,Mitigation,-,yes,partial,DEV-TLS
+F183,B-PRN3,443/tcp,SSL/TLS: 64-bit Block Size Cipher Suites Supported (SWEET32),CVE-2016-2183,7.5,CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N,98,Mitigation,-,yes,partial,DEV-TLS
+F184,B-PRN4,443/tcp,SSL/TLS: 64-bit Block Size Cipher Suites Supported (SWEET32),CVE-2016-2183,7.5,CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N,98,Mitigation,-,yes,partial,DEV-TLS
+F185,B-SW1,161/udp,SNMP Agent Default Community Name (public),-,7.5,-,80,Mitigation,-,yes,partial,SNMP-COMMUNITY
+F186,B-SW2,161/udp,SNMP Agent Default Community Name (public),-,7.5,-,80,Mitigation,-,yes,partial,SNMP-COMMUNITY
+F187,B-SW3,161/udp,SNMP Agent Default Community Name (public),-,7.5,-,80,Mitigation,-,yes,partial,SNMP-COMMUNITY
+F188,B-SW4,161/udp,SNMP Agent Default Community Name (public),-,7.5,-,80,Mitigation,-,yes,partial,SNMP-COMMUNITY
+F189,B-PRN1,161/udp,SNMP Agent Default Community Name (public),-,7.5,-,80,Mitigation,-,yes,partial,SNMP-COMMUNITY
+F190,B-PRN2,161/udp,SNMP Agent Default Community Name (public),-,7.5,-,80,Mitigation,-,yes,partial,SNMP-COMMUNITY
+F191,B-PRN3,161/udp,SNMP Agent Default Community Name (public),-,7.5,-,80,Mitigation,-,yes,partial,SNMP-COMMUNITY
+F192,B-PRN4,161/udp,SNMP Agent Default Community Name (public),-,7.5,-,80,Mitigation,-,yes,partial,SNMP-COMMUNITY
+F193,B-PRN1,80/tcp,HTTP Login With Default Credentials (printer web interface),-,7.5,-,95,Mitigation,-,yes,partial,PRN-DEFAULT-CREDS
+F194,B-PRN3,80/tcp,HTTP Login With Default Credentials (printer web interface),-,7.5,-,95,Mitigation,-,yes,partial,PRN-DEFAULT-CREDS
+F195,B-FS1,445/tcp,SMB Signing Not Required,-,5.0,-,80,Mitigation,-,yes,partial,SMB-SIGNING
+F196,B-ERP1,445/tcp,SMB Signing Not Required,-,5.0,-,80,Mitigation,-,yes,partial,SMB-SIGNING
+F197,B-LEGACY1,445/tcp,SMB Signing Not Required,-,5.0,-,80,Mitigation,-,yes,partial,SMB-SIGNING
+F198,B-ILO1,443/tcp,SSL/TLS: Certificate Expired,-,5.0,-,99,Mitigation,-,yes,partial,CERT-REPLACE
+F199,B-ILO2,443/tcp,SSL/TLS: Certificate Expired,-,5.0,-,99,Mitigation,-,yes,partial,CERT-REPLACE
+F200,B-MON1,443/tcp,SSL/TLS: Certificate Expired,-,5.0,-,99,Mitigation,-,yes,partial,CERT-REPLACE

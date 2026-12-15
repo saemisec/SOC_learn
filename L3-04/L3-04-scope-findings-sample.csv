@@ -1,0 +1,11 @@
+host,ioc,ioc_type,source,verdict,note
+WS02,devsync.cmd 5d3f8a1c...,file-sha256,start of case (T-2141),affected,patient zero: beacon + task DeviceSyncHealth
+WS02,sync.l304lab.test,domain,Zeek dns/ssl so01,affected,beacon destination 10.10.99.5
+WS01,devsync.cmd 5d3f8a1c...,file-sha256,Velociraptor hash sweep H.A1B2C3,affected,byte-identical copy in %LOCALAPPDATA%\DeviceSync
+WS01,DeviceSyncHealth,task,Velociraptor Windows.System.TaskScheduler,affected,same task every 10 min
+DC01,devsync.cmd 5d3f8a1c...,file-sha256,Velociraptor hash sweep H.A1B2C3,clear,no file; only failed C$/task attempts in Security log
+DC01,sync.l304lab.test,domain,Zeek dns so01,clear,DC never resolved the name
+SRV-LNX01,sync.l304lab.test,domain,Zeek dns so01,affected,beacon from 10.10.10.30 after 09:40
+SRV-LNX01,devsync.sh,file,Velociraptor Custom.Lab.Generic.HashSweep + YARA,affected,LF variant, different sha256, YARA L304_DeviceSync matched
+ANL01,devsync.cmd 5d3f8a1c...,file-sha256,Velociraptor hash sweep H.A1B2C3,clear,analysis host, no hit
+EX01,devsync.cmd 5d3f8a1c...,file-sha256,Velociraptor hash sweep H.A1B2C3,clear,mail host, no hit

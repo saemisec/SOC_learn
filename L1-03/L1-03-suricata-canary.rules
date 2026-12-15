@@ -1,0 +1,22 @@
+# L1-03 : Building the SOC lab
+# Suricata canary rule for the Security Onion sensor (so01, 10.10.10.60), independent of ET Open.
+# The main canary in the chapter uses ET/GPL SID 2100498 ("GPL ATTACK_RESPONSE id check returned root").
+# This rule keeps the health check working if that SID is disabled or the ruleset changes.
+#
+# SID range used by L1-03: 1130001-1130009 (see README: one SID range per chapter).
+#
+# Trigger (lab only):
+#   attacker 10.10.99.5 : mkdir -p /tmp/l103 && printf 'L103-CANARY-NIDS\n' > /tmp/l103/canary.txt
+#                         cd /tmp/l103 && timeout 300 python3 -m http.server 8080 --bind 10.10.99.5
+#   WS01                : curl.exe -s http://10.10.99.5:8080/canary.txt
+# Expected in SOC > Alerts: "L1-03 canary: NIDS marker in HTTP response" 10.10.99.5 -> 10.10.10.21
+#
+# How to add it in Security Onion 2.4 (NOT verified on 2.4.211, see chapter section 10.4):
+#   2.4.70 and later manage NIDS rules in SOC > Detections. Create a new NIDS detection, paste the rule,
+#   enable it, and wait for the rule update (or force it from the Detections options).
+#   Older 2.4 builds used local rules under /opt/so/saltstack/local/... and so-rule-update; do not mix both.
+# Test offline first on SRV-LNX01:  suricata -S L1-03-suricata-canary.rules -r <pcap of the trigger> -l /tmp/l103-out
+#
+# The rule looks only at HTTP responses from the attacker segment, so it cannot fire on normal LAN traffic.
+
+alert http 10.10.99.0/24 any -> $HOME_NET any (msg:"L1-03 canary: NIDS marker in HTTP response"; flow:established,to_client; http.response_body; content:"L103-CANARY-NIDS"; fast_pattern; classtype:misc-activity; sid:1130001; rev:1; metadata:created_at 2026_12_05, chapter L1-03;)

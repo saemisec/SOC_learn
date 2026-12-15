@@ -1,0 +1,177 @@
+# L3-03 : Validation through adversary emulation
+# DeTT&CT technique-administration for the EP-2027-01 techniques (chapter section 3.7).
+#
+# This file carries the DETECTION score per technique, with a score_logbook that records how the score changed from the
+# R1 run (before) to the R2 run (after). DeTT&CT detection scores (-1..5):
+#   -1 none/forensics-only, 0 forensics/context, 1 basic, 2 fair, 3 good, 4 very good, 5 excellent.
+# We map the emulation result to a DeTT&CT detection score like this (chapter section 3.7):
+#   emulation 0 blind  -> detection -1      emulation 1 logged -> 0      emulation 2 partial -> 2      3 detected -> 3
+# A detection score above 3 is NOT claimed from one passing test: "very good / excellent" needs breadth and tuning
+# history that a single emulation run does not prove.
+#
+# Tool : DeTT&CT v2.2.0. Build the overlay of detection over visibility with:
+#   python dettect.py d -ft L3-03-dettect-techniques.yaml -l
+#   python dettect.py d -ft L3-03-dettect-techniques.yaml -o   # (group mode uses -o for an overlay value; see Help-texts)
+# The visibility scores come from L3-03-dettect-data-sources.yaml; keep both files in sync.
+# Dates UTC. R1 = 2027-05-06, R2 = 2027-06-07.
+
+version: 1.2
+file_type: technique-administration
+name: corp.internal EP-2027-01 detection
+domain: enterprise-attack
+platform: [Windows, Linux]
+
+techniques:
+
+  - technique_id: T1071.001
+    technique_name: Application Layer Protocol: Web Protocols
+    detection:
+      - applicable_to: [all]
+        location: [Wazuh 103120, Wazuh 103350, ANL01 beacon analytic]
+        comment: Nightly beacon analytic. After R2 a lower-confidence near-real-time tier (103350) was added.
+        score_logbook:
+          - {date: 2027-05-06, score: 2, comment: "R1: caught only by the nightly analytic (delayed)", auto_generated: false}
+          - {date: 2027-06-07, score: 2, comment: "R2: 103350 added; still analytic, not a clean real-time 3", auto_generated: false}
+    visibility:
+      - applicable_to: [all]
+        comment: Zeek on SO, not in Wazuh; scored from the ANL01 feed.
+        score_logbook:
+          - {date: 2027-05-06, score: 2, comment: "", auto_generated: false}
+
+  - technique_id: T1082
+    technique_name: System Information Discovery
+    detection:
+      - applicable_to: [all]
+        location: [Wazuh 103133, Wazuh 103134]
+        comment: discovery-burst correlation; single tool is level 3 only.
+        score_logbook:
+          - {date: 2027-05-06, score: 3, comment: "R1: burst rule 103134 fired", auto_generated: false}
+    visibility:
+      - applicable_to: [all]
+        comment: Sysmon 1 command line.
+        score_logbook:
+          - {date: 2027-05-06, score: 4, comment: "", auto_generated: false}
+
+  - technique_id: T1047
+    technique_name: Windows Management Instrumentation
+    detection:
+      - applicable_to: [all]
+        location: [Wazuh 103130, Wazuh 103320]
+        comment: >
+          103130 matches only the ADMIN$ output shape. The Caldera WMI step did not use that shape, so R1 was blind;
+          103320 (WmiPrvSE -> interpreter child) was added after R1.
+        score_logbook:
+          - {date: 2027-05-06, score: 0, comment: "R1: raw Sysmon 1 present, no alert (gap)", auto_generated: false}
+          - {date: 2027-06-07, score: 3, comment: "R2: 103320 fired", auto_generated: false}
+    visibility:
+      - applicable_to: [all]
+        score_logbook:
+          - {date: 2027-05-06, score: 4, comment: "", auto_generated: false}
+
+  - technique_id: T1053.005
+    technique_name: Scheduled Task/Job: Scheduled Task
+    detection:
+      - applicable_to: [all]
+        location: [Wazuh 101725]
+        comment: L1-07 rule on 4698 content.
+        score_logbook:
+          - {date: 2027-05-06, score: 3, comment: "R1: 101725 fired", auto_generated: false}
+    visibility:
+      - applicable_to: [all]
+        score_logbook:
+          - {date: 2027-05-06, score: 4, comment: "", auto_generated: false}
+
+  - technique_id: T1569.002
+    technique_name: System Services: Service Execution
+    detection:
+      - applicable_to: [all]
+        location: [Wazuh 101723]
+        comment: 7045 with suspicious ImagePath.
+        score_logbook:
+          - {date: 2027-05-06, score: 3, comment: "R1: 101723 fired", auto_generated: false}
+    visibility:
+      - applicable_to: [all]
+        score_logbook:
+          - {date: 2027-05-06, score: 4, comment: "", auto_generated: false}
+
+  - technique_id: T1574.001
+    technique_name: Hijack Execution Flow: DLL Search Order Hijacking
+    detection:
+      - applicable_to: [all]
+        location: [Wazuh 103138, Wazuh 103340]
+        comment: >
+          103138 covers the consent.exe auto-elevate side-load shape, not this test's host binary, and Sysmon 7 was
+          not collecting the load at R1, so both the EXE and DLL halves of THIS procedure were blind to alerting.
+          The L2-06 ImageLoad fragment was merged and 103340 added before R2.
+        score_logbook:
+          - {date: 2027-05-06, score: 0, comment: "R1: raw Sysmon 1 present, no alert for this procedure (gap)", auto_generated: false}
+          - {date: 2027-06-07, score: 3, comment: "R2: 103340 fired on the DLL load", auto_generated: false}
+    visibility:
+      - applicable_to: [all]
+        comment: Sysmon 7 completeness is low; see the data-source file.
+        score_logbook:
+          - {date: 2027-05-06, score: 1, comment: "R1: ImageLoad not collected", auto_generated: false}
+          - {date: 2027-05-20, score: 2, comment: "fragment merged", auto_generated: false}
+
+  - technique_id: T1003.001
+    technique_name: OS Credential Dumping: LSASS Memory
+    detection:
+      - applicable_to: [all]
+        location: [Wazuh 103230, Defender 1116/1117]
+        comment: L3-02 DE-2027-005 on the comsvcs command line; Defender is an independent second layer.
+        score_logbook:
+          - {date: 2027-05-06, score: 3, comment: "R1: 103230 fired", auto_generated: false}
+    visibility:
+      - applicable_to: [all]
+        comment: Sysmon 10 on lsass only with the L2-06 fragment.
+        score_logbook:
+          - {date: 2027-05-06, score: 2, comment: "", auto_generated: false}
+
+  - technique_id: T1003.003
+    technique_name: OS Credential Dumping: NTDS
+    detection:
+      - applicable_to: [Windows endpoints]
+        location: [Wazuh 103330]
+        comment: >
+          No shadow-copy-CREATE rule existed at R1 (only the DELETE rule 102213, T1490). 103330 (vssadmin create /
+          ntdsutil on a DC) was added after R1.
+        score_logbook:
+          - {date: 2027-05-06, score: 0, comment: "R1: raw event only (gap)", auto_generated: false}
+          - {date: 2027-06-07, score: 3, comment: "R2: 103330 fired on DC01", auto_generated: false}
+    visibility:
+      - applicable_to: [Windows endpoints]
+        score_logbook:
+          - {date: 2027-05-06, score: 4, comment: "", auto_generated: false}
+
+  - technique_id: T1136.002
+    technique_name: Create Account: Domain Account
+    detection:
+      - applicable_to: [Windows endpoints]
+        location: [Wazuh 103135, Wazuh 103136]
+        comment: L3-01 H-2027-007.
+        score_logbook:
+          - {date: 2027-05-06, score: 3, comment: "R1: 103135/103136 fired", auto_generated: false}
+    visibility:
+      - applicable_to: [Windows endpoints]
+        score_logbook:
+          - {date: 2027-05-06, score: 4, comment: "", auto_generated: false}
+
+  - technique_id: T1219
+    technique_name: Remote Access Tools
+    detection:
+      - applicable_to: [all]
+        location: [Wazuh 103360]
+        comment: >
+          No RMM detection existed at R1 (backlog B-012). 103360 matches a known-RMM-binary list, added after R1.
+          Its weak point is the list: an unlisted tool is still blind.
+        score_logbook:
+          - {date: 2027-05-06, score: 0, comment: "R1: Sysmon 1 present, no alert (gap)", auto_generated: false}
+          - {date: 2027-06-07, score: 2, comment: "R2: 103360 fired, but list-bound, so fair not good", auto_generated: false}
+    visibility:
+      - applicable_to: [all]
+        score_logbook:
+          - {date: 2027-05-06, score: 3, comment: "", auto_generated: false}
+
+notes: >
+  Lab values and honest estimates, not measurements. A coverage map is confidential: it is a map of what the
+  environment cannot see. Keep this file in the project folder; never upload a real client's map to a public site.

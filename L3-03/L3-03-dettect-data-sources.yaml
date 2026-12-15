@@ -1,0 +1,146 @@
+# L3-03 : Validation through adversary emulation
+# DeTT&CT data-source administration for corp.internal (chapter section 3.7).
+#
+# DeTT&CT scores DATA, not rules: how complete and usable each data source is. The visibility layer it produces is the
+# honest floor under any coverage claim: you cannot detect what you cannot see. ATT&CK v18+ renamed data sources to
+# data components; DeTT&CT v2.2.0 supports v18. This lab baseline is ATT&CK v20.1; the data-source names below are the
+# classic DeTT&CT names, which the tool still accepts.
+#
+# Tool  : DeTT&CT v2.2.0 (rabobank-cdc/DeTTECT). Build the layer with:
+#         python dettect.py ds -fd L3-03-dettect-data-sources.yaml -l   -> writes a Navigator visibility layer
+#         python dettect.py ds -fd L3-03-dettect-data-sources.yaml -e   -> writes an Excel sheet
+# Scope : only sources proven with a canary (L1-03 method) on the date below. A source that is "installed" but never
+#         proven is NOT listed: DeTT&CT would otherwise overstate visibility.
+# data_quality scores (0-5 per dimension): 0 none .. 5 excellent. device_completeness, data_field_completeness,
+#         timeliness, consistency, retention. These are honest estimates for the lab, not measurements (section 10.4).
+
+version: 1.1
+file_type: data-source-administration
+name: corp.internal data sources
+domain: enterprise-attack
+
+systems:
+  - applicable_to: Windows endpoints
+    platform: [Windows]
+  - applicable_to: Linux servers
+    platform: [Linux]
+
+data_sources:
+
+  - data_source_name: Process Creation
+    data_source:
+      - applicable_to: [Windows endpoints]
+        date_registered: 2026-12-05
+        date_connected: 2026-12-05
+        products: [Sysmon, Windows Security 4688]
+        available_for_data_analytics: true
+        comment: Sysmon event 1 on DC01, WS01, WS02 (sysmon-modular). 4688 with command line on WS02 since 2026-12-05.
+        data_quality: {device_completeness: 4, data_field_completeness: 5, timeliness: 5, consistency: 4, retention: 3}
+      - applicable_to: [Linux servers]
+        date_registered: 2026-12-05
+        date_connected: 2026-12-05
+        products: [auditd execve]
+        available_for_data_analytics: true
+        comment: BASE-02 execve key. SRV-LNX01 only.
+        data_quality: {device_completeness: 2, data_field_completeness: 4, timeliness: 4, consistency: 4, retention: 3}
+
+  - data_source_name: Command Execution
+    data_source:
+      - applicable_to: [Windows endpoints]
+        date_registered: 2026-12-05
+        date_connected: 2026-12-05
+        products: [Sysmon, PowerShell Operational]
+        available_for_data_analytics: true
+        comment: command line from Sysmon 1 and 4688; PowerShell ScriptBlock (4104) on the windows group.
+        data_quality: {device_completeness: 4, data_field_completeness: 5, timeliness: 5, consistency: 4, retention: 3}
+
+  - data_source_name: Module Load
+    data_source:
+      - applicable_to: [Windows endpoints]
+        date_registered: 2027-05-20
+        date_connected: 2027-05-20
+        products: [Sysmon 7]
+        available_for_data_analytics: true
+        comment: >
+          Sysmon ImageLoad. sysmon-modular logs only a limited set. The L2-06 fragment was merged after the R1 run
+          (2027-05-20) to close the S06 DLL side-loading gap. Low completeness on purpose: not every load is logged.
+        data_quality: {device_completeness: 2, data_field_completeness: 4, timeliness: 5, consistency: 2, retention: 3}
+
+  - data_source_name: Scheduled Job Creation
+    data_source:
+      - applicable_to: [Windows endpoints]
+        date_registered: 2026-12-05
+        date_connected: 2026-12-05
+        products: [Windows Security 4698, TaskScheduler Operational]
+        available_for_data_analytics: true
+        comment: 4698 with TaskContent; TaskScheduler 106/200/201. L1-07.
+        data_quality: {device_completeness: 4, data_field_completeness: 4, timeliness: 5, consistency: 4, retention: 3}
+
+  - data_source_name: Windows Registry Key Modification
+    data_source:
+      - applicable_to: [Windows endpoints]
+        date_registered: 2026-12-05
+        date_connected: 2026-12-05
+        products: [Sysmon 13]
+        available_for_data_analytics: true
+        comment: sysmon-modular logs a selected set of keys only; coverage of arbitrary keys is partial.
+        data_quality: {device_completeness: 3, data_field_completeness: 4, timeliness: 5, consistency: 3, retention: 3}
+
+  - data_source_name: Service Creation
+    data_source:
+      - applicable_to: [Windows endpoints]
+        date_registered: 2026-12-05
+        date_connected: 2026-12-05
+        products: [Windows System 7045, Windows Security 4697]
+        available_for_data_analytics: true
+        comment: 7045 on all Windows; 4697 on DC01 (BASE-03 audit).
+        data_quality: {device_completeness: 4, data_field_completeness: 4, timeliness: 5, consistency: 4, retention: 3}
+
+  - data_source_name: User Account Creation
+    data_source:
+      - applicable_to: [Windows endpoints]
+        date_registered: 2026-12-05
+        date_connected: 2026-12-05
+        products: [Windows Security 4720, 4728, 4756]
+        available_for_data_analytics: true
+        comment: account and group-membership events on DC01 (BASE-03).
+        data_quality: {device_completeness: 4, data_field_completeness: 5, timeliness: 5, consistency: 5, retention: 3}
+
+  - data_source_name: OS API Execution
+    data_source:
+      - applicable_to: [Windows endpoints]
+        date_registered: 2027-05-20
+        date_connected: 2027-05-20
+        products: [Sysmon 10]
+        available_for_data_analytics: true
+        comment: >
+          ProcessAccess on lsass only, from the L2-06 lsass fragment, merged after R1. Device completeness is low:
+          the fragment is optional and not on every host. This is the floor under the T1003.001 detection.
+        data_quality: {device_completeness: 2, data_field_completeness: 3, timeliness: 5, consistency: 2, retention: 3}
+
+  - data_source_name: Network Traffic Flow
+    data_source:
+      - applicable_to: [Windows endpoints, Linux servers]
+        date_registered: 2026-12-05
+        date_connected: 2026-12-05
+        products: [Zeek conn, Suricata]
+        available_for_data_analytics: true
+        comment: >
+          Security Onion sees the whole LAN via the OVS mirror (L1-03), east-west and north-south. SO is NOT connected
+          to Wazuh, so network data is in a second console; the scorer queries Wazuh only, so Zeek-based steps score
+          from the nightly analytic feed (ANL01) rather than from a Wazuh alert.
+        data_quality: {device_completeness: 4, data_field_completeness: 3, timeliness: 3, consistency: 3, retention: 2}
+
+  - data_source_name: Network Connection Creation
+    data_source:
+      - applicable_to: [Windows endpoints]
+        date_registered: 2026-12-05
+        date_connected: 2026-12-05
+        products: [Sysmon 3]
+        available_for_data_analytics: true
+        comment: sysmon-modular logs a selected set of outbound connections; not every connection is logged.
+        data_quality: {device_completeness: 3, data_field_completeness: 4, timeliness: 5, consistency: 3, retention: 3}
+
+exceptions:
+  - technique_id: T1557
+    name: Adversary-in-the-Middle

@@ -1,0 +1,39 @@
+<!--
+  L2-06 : Sysmon fragment, ProcessAccess (event 10) to lsass.exe. Closes recommendation R-07 of INC-2027-006
+  (L2-10): LSASS access on DC01 was not collected.
+
+  Schema: written for Sysmon 15.x, schema 4.91 (L1-03 as-built). Check your binary: Sysmon64.exe -s | findstr schemaversion
+  The lab config is sysmonconfig.xml from sysmon-modular (L1-03 section 3.10). Whether that release already has a
+  ProcessAccess include for lsass.exe was not checked. Merge rule: if a <ProcessAccess onmatch="include"> group already
+  exists, add the <TargetImage> condition to it; do NOT add a second include group for the same event with a different
+  condition logic unless you know how your release groups rules (Sysmon evaluates RuleGroups per event type).
+
+  Where: \\DC01\Deploy$\Sysmon\sysmonconfig.xml (the GPO L1-03-Sysmon-Deploy pushes it). After editing, update
+  manifest.sha256 on the share, otherwise the startup script refuses the file (L1-03 section 3.10, event 101).
+  Quick test on one host first:  Sysmon64.exe -c C:\Temp\sysmonconfig.xml
+
+  Volume: lsass.exe is opened all day by legitimate system processes. The excludes below drop the known-good ones
+  that use only query rights. Wazuh rule 102622 does a second filter on GrantedAccess. On a DC the volume is low;
+  on workstations with EDR/AV, add the AV process path as an exclude after you have looked at a week of data.
+
+  Access masks seen with credential dumping (rule 102622): 0x1010, 0x1410, 0x1438, 0x143a, 0x1fffff, 0x1f3fff,
+  0x1f1fff, 0x40. 0x1000 alone (PROCESS_QUERY_LIMITED_INFORMATION) is normal and very noisy; it is excluded here.
+-->
+<Sysmon schemaversion="4.91">
+  <EventFiltering>
+    <RuleGroup name="L2-06 lsass access" groupRelation="or">
+      <ProcessAccess onmatch="include">
+        <TargetImage name="technique_id=T1003.001,technique_name=LSASS Memory" condition="is">C:\Windows\system32\lsass.exe</TargetImage>
+      </ProcessAccess>
+    </RuleGroup>
+    <RuleGroup name="L2-06 lsass access noise" groupRelation="or">
+      <ProcessAccess onmatch="exclude">
+        <GrantedAccess condition="is">0x1000</GrantedAccess>
+        <GrantedAccess condition="is">0x100000</GrantedAccess>
+        <SourceImage condition="is">C:\Windows\system32\wininit.exe</SourceImage>
+        <SourceImage condition="is">C:\Windows\system32\csrss.exe</SourceImage>
+        <SourceImage condition="is">C:\Windows\system32\lsm.exe</SourceImage>
+      </ProcessAccess>
+    </RuleGroup>
+  </EventFiltering>
+</Sysmon>

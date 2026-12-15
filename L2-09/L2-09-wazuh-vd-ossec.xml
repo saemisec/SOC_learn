@@ -1,0 +1,77 @@
+<!--
+  L2-09 : Vulnerability management
+  Wazuh 4.14.x configuration fragments for Vulnerability Detection. NOT a complete ossec.conf.
+  Each block says where it goes. Compare with what is already there before you paste: the all-in-one install of
+  L1-03 normally already has blocks 1, 2 and 4. The point of this file is to know what each line does and to
+  check it, not to add duplicates.
+
+  Checked against the 4.14 documentation (2026-12-13):
+    - the block is <vulnerability-detection> (renamed from <vulnerability-detector> in 4.8.0);
+    - options enabled (default yes), index-status (default yes), feed-update-interval (default 60m, minimum 60m),
+      offline-url (optional);
+    - old options interval, run_on_start, retry_interval, provider are deprecated since 4.8.0 and ignored;
+    - vulnerability content comes from the Wazuh CTI service; the manager needs outbound HTTPS to download it.
+      In this lab that only happens inside the FW01 build window (L1-03). Outside it the feed gets old.
+      offline-url is the documented way to serve the content from a local file or URL (section 10.4).
+  Wazuh 5.x changes this area. Do not copy these fragments into a 5.x manager.
+-->
+
+<!-- ===== 1. Manager: /var/ossec/etc/ossec.conf, inside <ossec_config> ===== -->
+<vulnerability-detection>
+  <enabled>yes</enabled>
+  <!-- write the per-agent vulnerability inventory into the indexer (index wazuh-states-vulnerabilities-*) -->
+  <index-status>yes</index-status>
+  <!-- how often the CTI content is refreshed; values under 60m are reset to 60m -->
+  <feed-update-interval>60m</feed-update-interval>
+</vulnerability-detection>
+
+<!-- ===== 2. Manager: indexer connector, inside <ossec_config> =====
+     Needed because the inventory is written to the indexer. The all-in-one install points it at the local
+     indexer. Credentials are NOT written here; they live in the Wazuh keystore:
+       echo '<indexer user>'     | /var/ossec/bin/wazuh-keystore -f indexer -k username
+       echo '<indexer password>' | /var/ossec/bin/wazuh-keystore -f indexer -k password
+     (the password comes from the SOC-LAB vault, L1-03 as-built section 7; it is never typed into a file) -->
+<indexer>
+  <enabled>yes</enabled>
+  <hosts>
+    <host>https://127.0.0.1:9200</host>
+  </hosts>
+  <ssl>
+    <certificate_authorities>
+      <ca>/etc/filebeat/certs/root-ca.pem</ca>
+    </certificate_authorities>
+    <certificate>/etc/filebeat/certs/filebeat.pem</certificate>
+    <key>/etc/filebeat/certs/filebeat-key.pem</key>
+  </ssl>
+</indexer>
+
+<!-- ===== 3. Manager: inside <ruleset>, next to the existing <list> lines (L1-06, L2-01) ===== -->
+<!--
+  <list>etc/lists/l209/l209-kev-cves</list>
+-->
+
+<!-- ===== 4. Agents: what feeds the matching. Syscollector, documented defaults in 4.14:
+     interval 1h, scan_on_start yes, packages yes, os yes, hotfixes yes (Windows).
+     Vulnerability Detection only knows what Syscollector inventories:
+       - Linux: packages from dpkg/rpm. A binary copied by hand into /opt is invisible.
+       - Windows: installed programs from the registry, plus hotfixes. A portable .exe is invisible.
+     Put this in the agent.conf of the groups windows and linux (L1-03-wazuh-groups.sh) only if you need to
+     change a default. Do not lower the interval below 1h on many agents: every scan is synced to the manager. -->
+<!--
+<agent_config>
+  <wodle name="syscollector">
+    <disabled>no</disabled>
+    <interval>1h</interval>
+    <scan_on_start>yes</scan_on_start>
+    <os>yes</os>
+    <packages>yes</packages>
+    <hotfixes>yes</hotfixes>
+  </wodle>
+</agent_config>
+-->
+
+<!-- ===== 5. Checks after a restart (manager, root) =====
+  grep -iE "vulnerability|indexer-connector" /var/ossec/logs/ossec.log | tail -n 30
+  # expected: no "ERROR"; a line about the content/feed being updated or already up to date.
+  # A first CTI content download can take a long time; until it finishes there is no inventory.
+-->

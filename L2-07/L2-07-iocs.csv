@@ -1,0 +1,17 @@
+type,value,context,first_seen_utc,note
+file_sha256,3f1a9c2e7b4d6a8e0c5f2d1b9a7e4c6d8f0a2b4c6d8e0f2a4b6c8d0e2f4a6b8c,Invoice_2026_0912.html (T-1040 attachment; re-verified on REMnux in T-2104),2026-12-10T08:58:00Z,CONSTRUCTED lab hash; same value as L1-04-iocs.csv
+file_sha256,8c41d07e2a9b53f6e1047ac9d2b8f35e60c7a14d9e2f8b03c56a7d18e4f92b6a,Invoice_2026_0912.iso (53248 B) decoded+gunzipped from the HTML with L2-07-unsmuggle.py,2026-12-10T09:01:00Z,CONSTRUCTED; confidence high; equals the ISO written to Downloads on WS02 unless the browser changed it (unverified - hash on WS02 never taken)
+file_md5,4f2a9c71e08d3b56c1a7f40e92d65b38,Invoice_2026_0912.iso,2026-12-10T09:01:00Z,CONSTRUCTED; for legacy sources only
+file_sha256,5e7b2c90a4d13f860b9e57c2f61a8d34c2e09b751d4af63897b0e25c4a8f13d7,INVOICE.lnk (2148 B) inside the ISO,2026-12-10T09:02:05Z,CONSTRUCTED; confidence high
+file_md5,b71e04d93c5a8f62e9d02b47a6f13c85,INVOICE.lnk,2026-12-10T09:02:05Z,CONSTRUCTED; for legacy sources only
+scheduled_task,\InvoiceSync,"schtasks /create /f /sc minute /mo 30; static (layer 2), dynamic (FLARE-VM), WS02 Sysmon 1 PID 7460 parent 7312 (rule 101421)",2026-12-10T09:03:12Z,confidence high; created on WS02 by CORP\s.rahimi; removed by the rebuild of 2026-12-11
+file_path,%LOCALAPPDATA%\Microsoft\InvoiceSync\isync.ps1,stage-2 drop path; static (layer 2) and dynamic,2026-12-10T09:03:12Z,confidence high for the path; content unknown (not recovered on WS02; FakeNet placeholder in sandbox)
+url,hxxps://cdn-invoices[.]net/stage2/a.bin,stage-2 URL; static (layer 2) + FakeNet (L1-04 and T-2104) + URLhaus (L1-06),2026-12-10T09:03:12Z,defanged; same URL as L1-06 addendum; TLS with certificate validation disabled; no User-Agent header (WebClient)
+domain,cdn-invoices.net,stage-2 host,2026-12-10T09:03:00Z,already in L1-04-iocs.csv; registered 2026-11-29 (L1-06)
+lnk_machine_id,desktop-q7k2m4p,TrackerDataBlock of INVOICE.lnk (ExifTool / LECmd),2026-12-03T11:42:10Z,attacker build machine; TI pivot and YARA L207_T1040_LNK_Builder only; never a blocklist entry
+lnk_mac,00:0c:29:5a:7e:13,TrackerDataBlock droid of INVOICE.lnk (LECmd),2026-12-03T11:42:10Z,VMware OUI; TI pivot only; confidence medium
+lnk_icon,C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe;11,icon location of INVOICE.lnk,2026-12-03T11:42:10Z,masquerading as a document; verify the icon index in the lab
+iso_volume_id,INVOICE_0912,volume id of Invoice_2026_0912.iso (isoinfo),2026-12-08T21:17:38Z,CONSTRUCTED; ISO file times 2026-12-08 21:17:38 set by the builder (forgeable)
+behavior,schtasks /create ... /tr powershell ... DownloadString(<url>),Wazuh 102700/102701,2026-12-10T09:03:12Z,behavioural detection; survives domain and hash changes
+behavior,PowerShell ServerCertificateValidationCallback = {$true} + WebClient download,static layer 2; hunt on PowerShell 4104,2026-12-10T09:03:11Z,hunt query in chapter 10.2; confidence high
+yara_rule,L207_HTML_Smuggling_Container; L207_ISO_With_LNK; L207_LNK_Interpreter_Hidden_Enc; L207_T1040_LNK_Builder,L2-07-yara-rules.yar,2027-02-16T10:50:00Z,positive and negative tests in chapter 4.3 A9

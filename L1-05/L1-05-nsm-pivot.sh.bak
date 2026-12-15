@@ -1,0 +1,109 @@
+#!/usr/bin/env bash
+# L1-05 : Network security monitoring - offline pivot "alert -> Zeek -> PCAP" on SRV-LNX01.
+#
+# Input : a PCAP downloaded from the SO PCAP view (chapter 3.9) and the client/server pair of the alert.
+# Output: in <case-dir>/ :
+#   zeek/            Zeek logs in JSON (conn, dns, http, files, ssl, ...)
+#   suricata/        eve.json from the chapter rules (proves the alert reproduces on the evidence copy)
+#   objects/         HTTP objects exported by tshark (treat as LIVE SAMPLES, see handling rule below)
+#   pivot-report.txt everything printed on screen
+#
+# Usage:
+#   ./L1-05-nsm-pivot.sh <pcap> <client-ip> <server-ip> [server-port] [case-dir]
+#   ./L1-05-nsm-pivot.sh ~/cases/T-1046/ws01-10.10.99.5.pcap 10.10.10.21 10.10.99.5 80 ~/cases/T-1046
+#
+# Requirements (Ubuntu 24.04): zeek (official package, /opt/zeek/bin), suricata, tshark, jq, sha256sum.
+#   Missing tools are reported and that step is skipped; nothing is installed by this script.
+#
+# Handling rule: exported objects can be real malware in a real case. They are written with mode 600, never
+#   opened, only hashed. Move them to the isolated analysis network (L2-07) if they need analysis.
+# Sensitive data: the PCAP and the report contain client data (hostnames, users, URLs, maybe credentials in
+#   clear-text protocols). Keep <case-dir> mode 700; never upload the PCAP to public sandboxes.
+#
+# Not run by the author (chapter section 10). Check every field name against your Zeek version.
+set -u
+umask 077
+
+PCAP="${1:?pcap}"; CLI="${2:?client-ip}"; SRV="${3:?server-ip}"; PORT="${4:-80}"
+CASE="${5:-$HOME/cases/l105-$(date -u +%Y%m%dT%H%M%SZ)}"
+RULES="${RULES:-$(dirname "$0")/L1-05-suricata.rules}"
+ZEEK="${ZEEK:-/opt/zeek/bin/zeek}"
+
+mkdir -p "$CASE"/{zeek,suricata,objects} && chmod 700 "$CASE"
+REPORT="$CASE/pivot-report.txt"
+exec > >(tee "$REPORT") 2>&1
+
+echo "== L1-05 pivot  $(date -u +%FT%TZ)  pcap=$PCAP  flow=$CLI -> $SRV:$PORT"
+echo "== evidence hash (record it in the ticket BEFORE analysis)"
+sha256sum "$PCAP"
+command -v capinfos >/dev/null && capinfos -a -e -c "$PCAP"
+
+have() { command -v "$1" >/dev/null 2>&1 || [ -x "$1" ]; }
+
+# ---- 1. Zeek -------------------------------------------------------------------------------------
+if have "$ZEEK" && have jq; then
+  ( cd "$CASE/zeek" && "$ZEEK" -C -r "$PCAP" LogAscii::use_json=T ) || echo "!! zeek failed"
+  Z="$CASE/zeek"
+  echo; echo "== conn.log  $CLI <-> $SRV"
+  jq -r --arg c "$CLI" --arg s "$SRV" 'select(."id.orig_h"==$c and ."id.resp_h"==$s)
+     | [(.ts|todate), .uid, ."id.orig_p", ."id.resp_p", (.service//"-"), (.duration//0), (.orig_bytes//0),
+        (.resp_bytes//0), .conn_state, (.history//"-"), (.community_id//"-")] | @tsv' "$Z/conn.log" 2>/dev/null \
+     | column -t
+  UIDS=$(jq -r --arg c "$CLI" --arg s "$SRV" 'select(."id.orig_h"==$c and ."id.resp_h"==$s) | .uid' "$Z/conn.log" 2>/dev/null | sort -u)
+
+  echo; echo "== dns.log  queries from $CLI that answered $SRV"
+  [ -f "$Z/dns.log" ] && jq -r --arg c "$CLI" --arg s "$SRV" 'select(."id.orig_h"==$c and ((.answers//[])|index($s)))
+     | [(.ts|todate), .query, .qtype_name, .rcode_name, ((.answers//[])|join(",")), ((.TTLs//[])|map(tostring)|join(","))] | @tsv' "$Z/dns.log" | column -t -s $'\t'
+
+  echo; echo "== http.log"
+  [ -f "$Z/http.log" ] && jq -r --arg c "$CLI" --arg s "$SRV" 'select(."id.orig_h"==$c and ."id.resp_h"==$s)
+     | [(.ts|todate), .uid, .method, .host, .uri, (.status_code//"-"), (.response_body_len//0),
+        ((.resp_mime_types//[])|join(",")), ((.resp_fuids//[])|join(",")), .user_agent] | @tsv' "$Z/http.log" | column -t -s $'\t'
+
+  echo; echo "== files.log  (files carried by those connections)"
+  if [ -f "$Z/files.log" ] && [ -n "$UIDS" ]; then
+    for u in $UIDS; do
+      # Zeek 5.0+ writes "uid" + "id.*" in files.log; older versions write "conn_uids". Support both.
+      jq -r --arg u "$u" 'select((.uid==$u) or ((.conn_uids//[])|index($u)))
+         | [(.ts|todate), .fuid, (.source//"-"), (.mime_type//"-"), (.total_bytes//.seen_bytes//0),
+            (.md5//"-"), (.sha1//"-"), (.sha256//"-")] | @tsv' "$Z/files.log"
+    done | column -t -s $'\t'
+  fi
+
+  echo; echo "== ssl.log  (if any)"
+  [ -f "$Z/ssl.log" ] && jq -r --arg c "$CLI" --arg s "$SRV" 'select(."id.orig_h"==$c and ."id.resp_h"==$s)
+     | [(.ts|todate), (.server_name//"-"), (.version//"-"), (.established|tostring), (.subject//"-"), (.issuer//"-")] | @tsv' "$Z/ssl.log"
+else
+  echo "!! zeek or jq not found - Zeek step skipped"
+fi
+
+# ---- 2. Suricata on the evidence copy -------------------------------------------------------------
+if have suricata && [ -f "$RULES" ]; then
+  echo; echo "== suricata -r with $RULES"
+  suricata -r "$PCAP" -S "$RULES" -l "$CASE/suricata" -k none \
+           --set vars.address-groups.HOME_NET="[10.10.10.0/24]" >/dev/null 2>&1 || echo "!! suricata failed (see $CASE/suricata/suricata.log)"
+  jq -r 'select(.event_type=="alert") | [.timestamp, .src_ip, .src_port, .dest_ip, .dest_port,
+         .alert.signature_id, .alert.signature, (.community_id//"-")] | @tsv' "$CASE/suricata/eve.json" 2>/dev/null \
+     | sort | uniq -c
+else
+  echo "!! suricata or rules file not found - Suricata step skipped"
+fi
+
+# ---- 3. tshark: the bytes themselves ---------------------------------------------------------------
+if have tshark; then
+  echo; echo "== tshark: TCP streams $CLI <-> $SRV:$PORT"
+  STREAMS=$(tshark -n -r "$PCAP" -Y "ip.addr==$CLI && ip.addr==$SRV && tcp.port==$PORT" -T fields -e tcp.stream | sort -un)
+  echo "streams: ${STREAMS:-none}"
+  for s in $STREAMS; do
+    echo; echo "-- stream $s (ascii, first 60 lines)"
+    tshark -n -r "$PCAP" -q -z "follow,tcp,ascii,$s" | head -60
+  done
+  echo; echo "== export HTTP objects -> $CASE/objects (hash only, do not open)"
+  tshark -n -r "$PCAP" -q --export-objects "http,$CASE/objects" >/dev/null 2>&1
+  chmod 600 "$CASE"/objects/* 2>/dev/null
+  ( cd "$CASE/objects" && ls -l && sha256sum ./* 2>/dev/null )
+else
+  echo "!! tshark not found - PCAP step skipped"
+fi
+
+echo; echo "== done. Report: $REPORT"

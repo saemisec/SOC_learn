@@ -1,0 +1,88 @@
+hostname,ip,role,os,owner,exposure,criticality,data_class,notes
+B-FW-EDGE,10.20.0.1,edge firewall and GlobalProtect VPN,PAN-OS 10.2 (constructed),ADM-N,internet,4,-,public 203.0.113.10 portal and gateway on 443
+B-RTR-BR1,10.21.0.1,branch 1 router,RouterOS 6.40 (constructed),ADM-N,internal,2,-,Winbox 8291 reachable from LAN only
+B-RTR-BR2,10.22.0.1,branch 2 router,RouterOS 6.40 (constructed),ADM-N,internet,2,-,Winbox 8291 open on WAN 198.51.100.30
+B-RTR-BR3,10.23.0.1,branch 3 router,RouterOS 6.40 (constructed),ADM-N,internal,2,-,Winbox 8291 reachable from LAN only
+B-DC1,10.20.10.10,domain controller,Windows Server 2019,ADM-W,internal,4,identity,patched monthly by WSUS
+B-DC2,10.20.10.11,domain controller,Windows Server 2019,ADM-W,internal,4,identity,patched monthly by WSUS
+B-FS1,10.20.10.20,file server,Windows Server 2016,ADM-W,internal,3,confidential,department shares
+B-ERP1,10.20.10.30,ERP application and SQL Server,Windows Server 2016,ADM-W,internal,4,confidential,finance and customer data
+B-LEGACY1,10.20.10.40,old accounting application,Windows Server 2008 R2,ADM-W,internal,3,confidential,vendor of the application no longer exists
+B-APP1,10.20.20.10,ERP reporting web app on Tomcat 9,Ubuntu 22.04,ADM-N,internal,3,confidential,Java app with bundled log4j-core
+B-DB1,10.20.20.20,PostgreSQL for ERP reporting,Ubuntu 22.04,ADM-N,internal,4,confidential,-
+B-SFTP1,10.20.30.10,partner SFTP in DMZ,Ubuntu 22.04,ADM-N,internet,3,confidential,public 203.0.113.20 TCP 22 only
+B-WEB1,10.20.30.20,company website nginx and php-fpm 8.1,Ubuntu 22.04,ADM-N,internet,2,public,published only through B-PROXY1 on 443
+B-PROXY1,10.20.30.5,nginx reverse proxy in DMZ,Ubuntu 22.04,ADM-N,internet,3,-,public 203.0.113.25 TCP 443 only
+B-MON1,10.20.20.30,Zabbix monitoring,Ubuntu 22.04,ADM-N,internal,2,-,-
+B-BKP1,10.20.40.10,backup server,CentOS 7,ADM-N,restricted,4,confidential,backup VLAN reachable only from servers
+B-ILO1,10.20.40.21,server management controller,iLO firmware (constructed),ADM-W,restricted,3,-,management VLAN
+B-ILO2,10.20.40.22,server management controller,iLO firmware (constructed),ADM-W,restricted,3,-,management VLAN
+B-UPS1,10.20.40.30,UPS network card,vendor firmware (constructed),ADM-N,internal,2,-,reachable from user VLAN by mistake
+B-SW1,10.20.0.11,core switch,vendor firmware (constructed),ADM-N,internal,3,-,-
+B-SW2,10.20.0.12,access switch,vendor firmware (constructed),ADM-N,internal,3,-,-
+B-SW3,10.20.0.13,access switch,vendor firmware (constructed),ADM-N,internal,3,-,-
+B-SW4,10.20.0.14,access switch,vendor firmware (constructed),ADM-N,internal,3,-,-
+B-PRN1,10.20.50.11,multifunction printer,vendor firmware (constructed),ADM-W,internal,1,-,scan-to-folder uses a domain account
+B-PRN2,10.20.50.12,multifunction printer,vendor firmware (constructed),ADM-W,internal,1,-,-
+B-PRN3,10.20.50.13,multifunction printer,vendor firmware (constructed),ADM-W,internal,1,-,scan-to-folder uses a domain account
+B-PRN4,10.20.50.14,multifunction printer,vendor firmware (constructed),ADM-W,internal,1,-,-
+B-WS001,10.20.100.1,workstation,Windows 10 22H2,ADM-W,internal,2,-,-
+B-WS002,10.20.100.2,workstation,Windows 10 22H2,ADM-W,internal,2,-,-
+B-WS003,10.20.100.3,workstation,Windows 10 22H2,ADM-W,internal,2,-,-
+B-WS004,10.20.100.4,workstation,Windows 10 22H2,ADM-W,internal,2,-,-
+B-WS005,10.20.100.5,workstation,Windows 10 22H2,ADM-W,internal,2,-,-
+B-WS006,10.20.100.6,workstation,Windows 10 22H2,ADM-W,internal,2,-,-
+B-WS007,10.20.100.7,workstation,Windows 10 22H2,ADM-W,internal,2,-,-
+B-WS008,10.20.100.8,workstation,Windows 10 22H2,ADM-W,internal,2,-,-
+B-WS009,10.20.100.9,workstation,Windows 10 22H2,ADM-W,internal,2,-,-
+B-WS010,10.20.100.10,workstation,Windows 10 22H2,ADM-W,internal,2,-,-
+B-WS011,10.20.100.11,workstation,Windows 10 22H2,ADM-W,internal,2,-,-
+B-WS012,10.20.100.12,workstation,Windows 10 22H2,ADM-W,internal,2,-,-
+B-WS013,10.20.100.13,workstation,Windows 10 22H2,ADM-W,internal,2,-,-
+B-WS014,10.20.100.14,workstation,Windows 10 22H2,ADM-W,internal,2,-,-
+B-WS015,10.20.100.15,workstation,Windows 10 22H2,ADM-W,internal,2,-,-
+B-WS016,10.20.100.16,workstation,Windows 10 22H2,ADM-W,internal,2,-,-
+B-WS017,10.20.100.17,workstation,Windows 10 22H2,ADM-W,internal,2,-,-
+B-WS018,10.20.100.18,workstation,Windows 10 22H2,ADM-W,internal,2,-,-
+B-WS019,10.20.100.19,workstation,Windows 10 22H2,ADM-W,internal,2,-,-
+B-WS020,10.20.100.20,workstation,Windows 10 22H2,ADM-W,internal,2,-,-
+B-WS021,10.20.100.21,workstation,Windows 10 22H2,ADM-W,internal,2,-,-
+B-WS022,10.20.100.22,workstation,Windows 10 22H2,ADM-W,internal,2,-,-
+B-WS023,10.20.100.23,workstation,Windows 10 22H2,ADM-W,internal,2,-,-
+B-WS024,10.20.100.24,workstation,Windows 10 22H2,ADM-W,internal,2,-,-
+B-WS025,10.20.100.25,workstation,Windows 10 22H2,ADM-W,internal,2,-,-
+B-WS026,10.20.100.26,workstation,Windows 11 23H2,ADM-W,internal,2,-,-
+B-WS027,10.20.100.27,workstation,Windows 11 23H2,ADM-W,internal,2,-,-
+B-WS028,10.20.100.28,workstation,Windows 11 23H2,ADM-W,internal,2,-,-
+B-WS029,10.20.100.29,workstation,Windows 11 23H2,ADM-W,internal,2,-,-
+B-WS030,10.20.100.30,workstation,Windows 11 23H2,ADM-W,internal,2,-,-
+B-WS031,10.20.100.31,workstation,Windows 11 23H2,ADM-W,internal,2,-,-
+B-WS032,10.20.100.32,workstation,Windows 11 23H2,ADM-W,internal,2,-,-
+B-WS033,10.20.100.33,workstation,Windows 11 23H2,ADM-W,internal,2,-,-
+B-WS034,10.20.100.34,workstation,Windows 11 23H2,ADM-W,internal,2,-,-
+B-WS035,10.20.100.35,workstation,Windows 11 23H2,ADM-W,internal,2,-,-
+B-WS036,10.20.100.36,workstation,Windows 11 23H2,ADM-W,internal,2,-,-
+B-WS037,10.20.100.37,workstation,Windows 11 23H2,ADM-W,internal,2,-,-
+B-WS038,10.20.100.38,workstation,Windows 11 23H2,ADM-W,internal,2,-,-
+B-WS039,10.20.100.39,workstation,Windows 11 23H2,ADM-W,internal,2,-,-
+B-WS040,10.20.100.40,workstation,Windows 11 23H2,ADM-W,internal,2,-,-
+B-WS041,10.20.100.41,workstation,Windows 11 23H2,ADM-W,internal,2,-,-
+B-WS042,10.20.100.42,workstation,Windows 11 23H2,ADM-W,internal,2,-,-
+B-WS043,10.20.100.43,workstation,Windows 11 23H2,ADM-W,internal,2,-,-
+B-WS044,10.20.100.44,workstation,Windows 11 23H2,ADM-W,internal,2,-,-
+B-WS045,10.20.100.45,workstation,Windows 11 23H2,ADM-W,internal,2,-,-
+B-WS046,10.20.100.46,workstation,Windows 11 23H2,ADM-W,internal,2,-,-
+B-WS047,10.20.100.47,workstation,Windows 11 23H2,ADM-W,internal,2,-,-
+B-WS048,10.20.100.48,workstation,Windows 11 23H2,ADM-W,internal,2,-,-
+B-WS049,10.20.100.49,workstation,Windows 11 23H2,ADM-W,internal,2,-,-
+B-WS050,10.20.100.50,workstation,Windows 11 23H2,ADM-W,internal,2,-,-
+B-WS051,10.20.100.51,workstation,Windows 11 23H2,ADM-W,internal,2,-,-
+B-WS052,10.20.100.52,workstation,Windows 11 23H2,ADM-W,internal,2,-,-
+B-WS053,10.20.100.53,workstation,Windows 11 23H2,ADM-W,internal,2,-,-
+B-WS054,10.20.100.54,workstation,Windows 11 23H2,ADM-W,internal,2,-,-
+B-WS055,10.20.100.55,workstation,Windows 11 23H2,ADM-W,internal,2,-,-
+B-WS056,10.20.100.56,workstation,Windows 11 23H2,ADM-W,internal,2,-,-
+B-WS057,10.20.100.57,workstation,Windows 11 23H2,ADM-W,internal,2,-,-
+B-WS058,10.20.100.58,workstation,Windows 11 23H2,ADM-W,internal,2,-,-
+B-WS059,10.20.100.59,workstation,Windows 11 23H2,ADM-W,internal,2,-,-
+B-WS060,10.20.100.60,workstation,Windows 11 23H2,ADM-W,internal,2,-,-

@@ -1,0 +1,56 @@
+[
+  {
+    "Feed": {
+      "name": "CIRCL OSINT Feed",
+      "provider": "CIRCL",
+      "url": "https://www.circl.lu/doc/misp/feed-osint",
+      "rules": "{\"tags\":{\"OR\":[],\"NOT\":[\"tlp:red\"]},\"orgs\":{\"OR\":[],\"NOT\":[]},\"url_params\":\"\"}",
+      "enabled": true,
+      "distribution": "0",
+      "sharing_group_id": "0",
+      "tag_id": "0",
+      "default": true,
+      "source_format": "misp",
+      "fixed_event": false,
+      "delta_merge": false,
+      "event_id": "0",
+      "publish": true,
+      "override_ids": false,
+      "settings": "",
+      "input_source": "network",
+      "delete_local_file": false,
+      "lookup_visible": true,
+      "headers": "",
+      "caching_enabled": true,
+      "force_to_ids": false,
+      "orgc_id": "0"
+    }
+  },
+  {
+    "Feed": {
+      "name": "The Botvrij.eu Data",
+      "provider": "Botvrij.eu",
+      "url": "http://www.botvrij.eu/data/feed-osint",
+      "rules": "{\"tags\":{\"OR\":[],\"NOT\":[\"tlp:red\"]},\"orgs\":{\"OR\":[],\"NOT\":[]},\"url_params\":\"\"}",
+      "enabled": true,
+      "distribution": "0",
+      "sharing_group_id": "0",
+      "tag_id": "0",
+      "default": true,
+      "source_format": "misp",
+      "fixed_event": false,
+      "delta_merge": false,
+      "event_id": "0",
+      "publish": true,
+      "override_ids": false,
+      "settings": "",
+      "input_source": "network",
+      "delete_local_file": false,
+      "lookup_visible": true,
+      "headers": "",
+      "caching_enabled": true,
+      "force_to_ids": false,
+      "orgc_id": "0"
+    }
+  }
+]

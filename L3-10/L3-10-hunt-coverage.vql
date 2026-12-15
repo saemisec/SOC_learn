@@ -1,0 +1,51 @@
+-- L3-10 : hunt coverage - the denominator of a hunt (ticket T-2308).
+-- "Scheduled 4, Completed 4" counts the clients that RECEIVED the hunt. It says nothing about the clients that
+-- never came online while the hunt was active, nor about hosts without a client at all.
+-- Run in a GUI notebook on VR01 (10.10.10.45). Set HuntId in the notebook cell (LET HuntId <= "H.L310C").
+-- Velociraptor 0.77.x. Not executed in the writing environment.
+-- Plugin and column names to confirm on your version (chapter, uncertain item 8):
+--   hunts(hunt_id=...)       -> create_time, expires (microseconds since epoch)
+--   hunt_flows(hunt_id=...)  -> ClientId, FlowId, Flow (Flow.state)
+--   clients()                -> client_id, os_info.hostname, first_seen_at, last_seen_at (microseconds), labels
+-- If hunt_flows does not exist on your build, use: SELECT ClientId FROM hunt_results(hunt_id=HuntId, artifact=<one artifact of the hunt>)
+-- (that lists only clients that returned rows, so it under-counts: say so in the report).
+
+LET HuntId <= "H.L310C"
+
+-- 1. The hunt window.
+LET H <= SELECT hunt_id, hunt_description,
+       timestamp(epoch=create_time / 1000000) AS Created,
+       timestamp(epoch=expires / 1000000) AS Expires
+FROM hunts(hunt_id=HuntId)
+
+SELECT * FROM H
+
+-- 2. Which clients have a flow for this hunt.
+LET Flows <= SELECT ClientId, FlowId, Flow.state AS State FROM hunt_flows(hunt_id=HuntId)
+
+-- 3. Every client known to the server, with its flow (or NO FLOW) and whether it was online during the window.
+--    "SeenDuringHunt" is approximate: last_seen_at is the LAST contact, so a client that came back after the hunt
+--    shows a fresh value (WS02 in T-2308). For the past, use Wazuh agent connect/disconnect (rule 504) instead.
+LET Coverage <= SELECT client_id AS ClientId,
+       os_info.hostname AS Host,
+       timestamp(epoch=first_seen_at / 1000000) AS FirstSeen,
+       timestamp(epoch=last_seen_at / 1000000) AS LastSeen,
+       { SELECT State FROM Flows WHERE ClientId = client_id } AS FlowRows
+FROM clients()
+
+SELECT ClientId, Host, FirstSeen, LastSeen,
+       if(condition=FlowRows, then=FlowRows[0].State, else="NO FLOW") AS HuntFlow
+FROM Coverage
+ORDER BY HuntFlow, Host
+
+-- 4. Stale client IDs: same hostname, more than one client ID (rebuilt hosts keep their old ID in the datastore).
+--    Delete the old ones after the case (GUI: client > Delete Client), so counts are honest.
+SELECT os_info.hostname AS Host, count() AS ClientIds, enumerate(items=client_id) AS Ids
+FROM clients()
+GROUP BY Host
+HAVING ClientIds > 1
+
+-- 5. Compare with the authoritative list OUTSIDE Velociraptor, on DC01 (read-only, CORP\t0.n.amini, PowerShell):
+--      Get-ADComputer -Filter 'Enabled -eq $true' | Select-Object -ExpandProperty Name | Sort-Object
+--    and on the Wazuh manager:  /var/ossec/bin/agent_control -l
+--    Every AD computer without a row above is "NO CLIENT" and must appear in the report's coverage table.

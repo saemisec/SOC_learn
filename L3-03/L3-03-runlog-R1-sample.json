@@ -1,0 +1,17 @@
+{
+  "label": "R1",
+  "plan": "EP-2027-01",
+  "written": "2027-05-06T17:35:00Z",
+  "steps": {
+    "S01": {"start": "2027-05-06T09:04:00Z", "end": "2027-05-06T17:00:00Z", "host": "WS01", "executed": true, "mode": "record"},
+    "S02": {"start": "2027-05-06T09:10:00Z", "end": "2027-05-06T09:12:00Z", "host": "WS01", "executed": true, "mode": "record"},
+    "S03": {"start": "2027-05-06T09:20:00Z", "end": "2027-05-06T09:22:00Z", "host": "WS02", "executed": true, "mode": "record"},
+    "S04": {"start": "2027-05-06T10:02:00Z", "end": "2027-05-06T10:03:30Z", "host": "WS01", "executed": true, "technique": "T1053.005", "test": "Scheduled task Local"},
+    "S05": {"start": "2027-05-06T10:20:00Z", "end": "2027-05-06T10:21:40Z", "host": "WS02", "executed": true, "technique": "T1569.002", "test": "Execute a Command as a Service"},
+    "S06": {"start": "2027-05-06T10:40:00Z", "end": "2027-05-06T10:41:30Z", "host": "WS02", "executed": true, "technique": "T1574.001", "test": "DLL Search Order Hijacking - amsi.dll"},
+    "S07": {"start": "2027-05-06T11:05:00Z", "end": "2027-05-06T11:06:20Z", "host": "WS02", "executed": true, "technique": "T1003.001", "test": "Dump LSASS.exe Memory using comsvcs.dll"},
+    "S08": {"start": "2027-05-06T13:10:00Z", "end": "2027-05-06T13:11:15Z", "host": "DC01", "executed": true, "technique": "T1003.003", "test": "Create Volume Shadow Copy with vssadmin"},
+    "S09": {"start": "2027-05-06T13:30:00Z", "end": "2027-05-06T13:31:10Z", "host": "DC01", "executed": true, "technique": "T1136.002", "test": "Create a new Domain Account using PowerShell"},
+    "S10": {"start": "2027-05-06T14:00:00Z", "end": "2027-05-06T14:01:30Z", "host": "WS01", "executed": true, "technique": "T1219", "test": "RustDesk Files Detected Test on Windows"}
+  }
+}

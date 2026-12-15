@@ -1,0 +1,289 @@
+# L3-01 : Threat hunting method - Sigma versions of the detections that came out of hunts H-2027-001 .. H-2027-008.
+# Same logic as L3-01-wazuh-rules.xml (rule IDs in the description), for SIEMs other than Wazuh.
+# Conversion with pySigma / sigma-cli is covered in L3-02. Not converted or tested by the author.
+# ATT&CK tags: v20.1. Field names: Sysmon / Windows Security as in the SigmaHQ taxonomy.
+# Scheduled analytics (Wazuh 103112, 103120) have no Sigma version: they need statistics over days, not one event.
+
+title: Scheduled Task Runs Script Or ProgramData Action
+id: 6b2f0a5e-3c1d-4f7a-9e2b-8d4c1a7f3e01
+status: experimental
+description: |
+  4698 whose action is a script file or runs from ProgramData/PerfLogs. Closes the gap found in hunt H-2027-001
+  (L1-07 rule covered interpreters and AppData only). Wazuh 103100.
+references:
+  - L3-01 section 3.3
+author: SOC handbook L3-01
+date: 2027-03-15
+tags:
+  - attack.persistence
+  - attack.execution
+  - attack.t1053.005
+logsource:
+  product: windows
+  service: security
+detection:
+  selection:
+    EventID: 4698
+  action_path:
+    TaskContent|contains:
+      - '\ProgramData\'
+      - '\PerfLogs\'
+  action_script:
+    TaskContent|re: '(?i)\.(cmd|bat|vbs|vbe|js|jse|wsf|wsh|hta|ps1)\s*(<|&lt;)/Command'
+  condition: selection and (action_path or action_script)
+falsepositives:
+  - Software deployment tools that stage scripts in ProgramData (document and allowlist by TaskName and Author)
+level: high
+---
+title: Frequent Scheduled Task With Script Action
+id: 0c9d4e21-7a6b-4b3f-8f15-2e7d9c4b6a02
+status: experimental
+description: 4698 with a script/ProgramData action and a repetition interval below 30 minutes. Wazuh 103101.
+references:
+  - L3-01 section 3.3
+author: SOC handbook L3-01
+date: 2027-03-15
+tags:
+  - attack.persistence
+  - attack.t1053.005
+logsource:
+  product: windows
+  service: security
+detection:
+  selection:
+    EventID: 4698
+    TaskContent|re: '(?i)(<|&lt;)Interval(>|&gt;)PT([1-9]|[12]\d)M(<|&lt;)'
+  action:
+    TaskContent|re: '(?i)(\\programdata\\|\\perflogs\\|\.(cmd|bat|vbs|vbe|js|jse|wsf|wsh|hta|ps1)\s*(<|&lt;)/Command)'
+  condition: selection and action
+falsepositives:
+  - Monitoring agents that use scheduled scripts (rare at this interval)
+level: high
+---
+title: Vendor-Looking Scheduled Task Authored By A User Account
+id: 3e7a1c58-2d9f-4e60-b1a4-5f8c0d2e7b03
+status: experimental
+description: Task name looks like Microsoft/Google/Adobe/update, but the Author is DOMAIN\user. Wazuh 103102.
+references:
+  - L3-01 section 3.3
+author: SOC handbook L3-01
+date: 2027-03-15
+tags:
+  - attack.stealth
+  - attack.t1036.004
+logsource:
+  product: windows
+  service: security
+detection:
+  selection:
+    EventID: 4698
+    TaskName|re: '(?i)(microsoft|edge|onedrive|windows|google|adobe|update)'
+    TaskContent|re: '(?i)(<|&lt;)Author(>|&gt;)[a-z0-9._-]+\\[^<&]+(<|&lt;)/Author'
+  filter_onedrive:
+    TaskName|re: '(?i)^\\OneDrive (Reporting|Standalone Update|Startup) Task-S-1-5-21-'
+  condition: selection and not filter_onedrive
+falsepositives:
+  - Administrators naming their own tasks after products
+level: medium
+---
+title: Curl With TLS Validation Disabled
+id: 9a4b2c6d-1e3f-4a5b-8c7d-6e5f4a3b2c04
+status: experimental
+description: curl.exe started with -k / --insecure (also combined short switches like -sk). Wazuh 103110.
+references:
+  - L3-01 section 3.4
+author: SOC handbook L3-01
+date: 2027-03-16
+tags:
+  - attack.command-and-control
+  - attack.t1105
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  selection_img:
+    - Image|endswith: '\curl.exe'
+    - OriginalFileName: 'curl.exe'
+  selection_cli:
+    CommandLine|re: '(?i)\s(-[a-z]*k[a-z]*|--insecure)(\s|$)'
+  condition: all of selection_*
+falsepositives:
+  - Developers and admins testing internal services with self-signed certificates
+level: medium
+---
+title: Scheduled Task Runs Script From Writable Folder
+id: 5d1e8f3a-6b2c-4d7e-9a0f-1c2b3d4e5f05
+status: experimental
+description: Process started by Task Scheduler (svchost -s Schedule) runs a script from ProgramData, Users\Public, PerfLogs, Windows\Temp or AppData. Wazuh 103111.
+references:
+  - L3-01 section 3.4
+author: SOC handbook L3-01
+date: 2027-03-16
+tags:
+  - attack.persistence
+  - attack.execution
+  - attack.t1053.005
+  - attack.t1059.003
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  selection_parent:
+    ParentCommandLine|contains|all:
+      - 'svchost.exe'
+      - '-s Schedule'
+  selection_cli:
+    CommandLine|re: '(?i)\\(programdata|users\\public|perflogs|windows\\temp|appdata\\(local|roaming)(\\temp)?)\\[^"]*\.(cmd|bat|vbs|vbe|js|jse|wsf|hta|ps1)\b'
+  condition: all of selection_*
+falsepositives:
+  - Software that ships maintenance scripts in ProgramData (verify signer of the vendor package)
+level: high
+---
+title: WMI Spawned Cmd Writing Output To Admin Share
+id: 7f2a9b1c-4d3e-4f6a-8b5c-0d1e2f3a4b06
+status: experimental
+description: Impacket wmiexec shape - WmiPrvSE starts cmd /Q /c with output redirected to \\127.0.0.1\ADMIN$\__<epoch>. Wazuh 103130.
+references:
+  - L3-01 section 4.3 (H-2027-005)
+  - https://thedfirreport.com/2026/06/29/from-bing-search-to-ransomware-bumblebee-and-adaptixc2-deliver-akira-3/
+author: SOC handbook L3-01
+date: 2027-03-22
+tags:
+  - attack.execution
+  - attack.t1047
+  - attack.lateral-movement
+  - attack.t1021.002
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  selection:
+    ParentImage|endswith: '\WmiPrvSE.exe'
+    CommandLine|contains|all:
+      - '/Q'
+      - '/c'
+      - '\\127.0.0.1\'
+      - '__'
+  condition: selection
+falsepositives:
+  - Unlikely
+level: high
+---
+title: Scheduled Task With Cmd Output To Windows Temp
+id: 2b8c4d6e-9f1a-4b3c-8d5e-7f9a1b3c5d07
+status: experimental
+description: Impacket atexec shape - 4698 action cmd.exe /C <cmd> > %windir%\Temp\<8 chars>.tmp 2>&1. Wazuh 103131. Pair with 4699 on the same TaskName within 2 minutes (Wazuh 103132; needs correlation support in the target SIEM).
+references:
+  - L3-01 section 4.3 (H-2027-005)
+author: SOC handbook L3-01
+date: 2027-03-22
+tags:
+  - attack.execution
+  - attack.t1053.005
+logsource:
+  product: windows
+  service: security
+detection:
+  selection:
+    EventID: 4698
+    TaskContent|re: '(?i)/c\s+.+?(>|&gt;|&amp;gt;)\s*\S*\\windows\\temp\\[a-z0-9]{8}\.tmp\s+2(>|&gt;|&amp;gt;)(&|&amp;|&amp;amp;)1'
+  condition: selection
+falsepositives:
+  - Unlikely
+level: high
+---
+title: Domain Account Created With Net User
+id: 4c6d8e0f-2a1b-4c3d-9e5f-6a7b8c9d0e08
+status: experimental
+description: net.exe / net1.exe user <name> ... /add ... /domain. Wazuh 103135.
+references:
+  - L3-01 section 4.3 (H-2027-007)
+author: SOC handbook L3-01
+date: 2027-03-22
+tags:
+  - attack.persistence
+  - attack.t1136.002
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  selection_img:
+    - Image|endswith:
+        - '\net.exe'
+        - '\net1.exe'
+    - OriginalFileName:
+        - 'net.exe'
+        - 'net1.exe'
+  selection_cli:
+    CommandLine|contains|all:
+      - ' user '
+      - ' /add'
+  selection_dom:
+    CommandLine|contains:
+      - ' /dom'
+  condition: all of selection_*
+falsepositives:
+  - Administrators creating accounts from the command line (correlate with change tickets)
+level: medium
+---
+title: Windows OpenSSH Client Port Forwarding
+id: 8e0f2a4b-6c5d-4e7f-8a9b-1c2d3e4f5a09
+status: experimental
+description: ssh.exe with -R, -L or -D (tunnel). Wazuh 103137. Case-sensitive switch match is required (-l is the login name); check how your backend handles case in |re.
+references:
+  - L3-01 section 4.3 (H-2027-008)
+author: SOC handbook L3-01
+date: 2027-03-22
+tags:
+  - attack.command-and-control
+  - attack.t1572
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  selection_img:
+    - Image|endswith: '\ssh.exe'
+    - OriginalFileName: 'ssh.exe'
+  selection_cli:
+    CommandLine|re: '\s-[A-Za-z]*[RLD](\s|\d)'
+  condition: all of selection_*
+falsepositives:
+  - Administrators using SSH tunnels for management (should be documented)
+level: high
+---
+title: Auto-Elevate Or Abused System Binary Outside System32
+id: 1a3b5c7d-9e0f-4a2b-8c4d-6e8f0a2b4c10
+status: experimental
+description: |
+  consent, fodhelper, computerdefaults, sdclt, eventvwr, rundll32, regsvr32 or mshta running outside System32/SysWOW64
+  (DLL side-loading staging). Wazuh 103138. SigmaHQ has a broader rule, "System File Execution Location Anomaly";
+  prefer converting that one where available.
+references:
+  - L3-01 section 4.3 (H-2027-004)
+author: SOC handbook L3-01
+date: 2027-03-22
+tags:
+  - attack.t1574.001
+  - attack.t1036.003
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  selection:
+    OriginalFileName:
+      - 'consent.exe'
+      - 'fodhelper.exe'
+      - 'computerdefaults.exe'
+      - 'sdclt.exe'
+      - 'eventvwr.exe'
+      - 'RUNDLL32.EXE'
+      - 'REGSVR32.EXE'
+      - 'MSHTA.EXE'
+  filter_system:
+    Image|startswith:
+      - 'C:\Windows\System32\'
+      - 'C:\Windows\SysWOW64\'
+  condition: selection and not filter_system
+falsepositives:
+  - Copies in WinSxS during servicing (add C:\Windows\WinSxS\ to the filter if seen)
+level: high

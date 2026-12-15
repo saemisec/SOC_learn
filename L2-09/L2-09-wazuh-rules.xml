@@ -1,0 +1,121 @@
+<!--
+  L2-09 : Vulnerability management
+  Rules on top of the Wazuh Vulnerability Detection alerts (built-in ruleset file 0520-vulnerability-detector_rules.xml).
+
+  Rule ID range used by L2-09: 102900-102999 (L2-08 uses 102800-102899).
+
+  Built-in parents, verified in the v4.14.11 ruleset file on GitHub (2026-12-13):
+    23501 level 0   base: decoded_as json, field vulnerability.cve present
+    23502 level 3   vulnerability.status = Solved
+    23503 level 5   status Active, severity Low
+    23504 level 7   status Active, severity Medium|Untriaged
+    23505 level 10  status Active, severity High
+    23506 level 13  status Active, severity Critical
+    23507 level 3   status Clear
+    23508 level 3   severity "-" (CVE awaiting analysis)
+  Group of all of them: vulnerability-detector (plus compliance groups).
+
+  What these rules add:
+    102900  an Active vulnerability whose CVE is in the CISA KEV catalog          -> level 12
+    102901  same, and the vendor severity is Critical                              -> level 14
+    102902  a KEV CVE moved to Solved (closure evidence for the remediation plan)   -> level 3
+    102903  a KEV CVE whose severity is still "-" (not yet analysed by the feed)   -> level 10
+  Why: the built-in level follows CVSS severity only. A High (level 10) KEV item such as CVE-2025-0411 in 7-Zip
+  would sit next to hundreds of High items that nobody exploits. KEV is the strongest single signal (chapter 2.7).
+
+  Second group (scanner account, closes the gap L1-08 left open, chapter section 3.12 and 10.2):
+    102904  svc-vulnscan logon from 10.10.10.30 on Sunday BEFORE the 05:30 window  -> level 10
+    102905  svc-vulnscan logon from 10.10.10.30 on Sunday AFTER the 06:30 window   -> level 10
+  L1-08 rule 101801 lowers Sunday 05:30-06:30 to level 3 and 101806 covers Monday-Saturday; Sunday outside the
+  window was not covered. These two are siblings of 101806 (same parent 60106). When a CHG extends the window
+  (for example CHG-2027-012, 2027-02-21 05:30-09:30), the alert fires and the analyst closes it with the CHG number.
+  <time> is evaluated in the manager's local time zone; the lab manager runs in UTC (L1-03). Whether the range
+  ends are inclusive was not verified, so the ranges touch the window edges on purpose.
+
+  Requires the CDB list etc/lists/l209/l209-kev-cves, written by L2-09-kev-to-cdb.py, and this line inside
+  <ruleset> of /var/ossec/etc/ossec.conf on the manager (see L2-09-wazuh-vd-ossec.xml):
+    <list>etc/lists/l209/l209-kev-cves</list>
+
+  Install on the Wazuh manager (10.10.10.50), root:
+    cp L2-09-wazuh-rules.xml /var/ossec/etc/rules/
+    chown wazuh:wazuh /var/ossec/etc/rules/L2-09-wazuh-rules.xml && chmod 660 /var/ossec/etc/rules/L2-09-wazuh-rules.xml
+    /var/ossec/bin/wazuh-analysisd -t && systemctl restart wazuh-manager
+
+  Uncertain (chapter section 10.4):
+    - that <list field="vulnerability.cve" lookup="match_key"> works on the JSON fields of vulnerability events;
+    - that the vulnerability events reach analysisd as a JSON event that wazuh-logtest can replay (test with a
+      real alert: copy its "data" part and use the logtest API);
+    - CDB lookups are case-sensitive: KEV and the Wazuh feed both write "CVE-YYYY-NNNN" in upper case.
+
+  ATT&CK: none for 102900-102903. A vulnerability is a condition, not an adversary behaviour.
+  102904/102905 map to T1078.002 (Valid Accounts: Domain Accounts), as L1-08 did for 101803/101806. Exploitation attempts get their own
+  detections (for example L2-04 rules for the web shell on SRV-LNX01).
+-->
+
+<group name="local,l209,vulnerability-detector,">
+
+  <!-- Active + KEV. Parents are the four Active rules, so Solved/Clear never match here. -->
+  <rule id="102900" level="12">
+    <if_sid>23503, 23504, 23505, 23506</if_sid>
+    <list field="vulnerability.cve" lookup="match_key">etc/lists/l209/l209-kev-cves</list>
+    <description>L2-09: CISA KEV $(vulnerability.cve) active on this agent: $(vulnerability.package.name) $(vulnerability.package.version)</description>
+    <group>l209_kev,vuln_priority,</group>
+  </rule>
+
+  <!-- Active + KEV + Critical. -->
+  <rule id="102901" level="14">
+    <if_sid>102900</if_sid>
+    <field name="vulnerability.severity">^Critical$</field>
+    <description>L2-09: CISA KEV and Critical: $(vulnerability.cve) in $(vulnerability.package.name)</description>
+    <group>l209_kev,vuln_priority,</group>
+  </rule>
+
+  <!-- Solved + KEV: the event that proves a P1/P2 item was really fixed on the host (not just "the ticket says so"). -->
+  <rule id="102902" level="3">
+    <if_sid>23502</if_sid>
+    <list field="vulnerability.cve" lookup="match_key">etc/lists/l209/l209-kev-cves</list>
+    <description>L2-09: CISA KEV $(vulnerability.cve) solved for $(vulnerability.package.name)</description>
+    <group>l209_kev_solved,</group>
+  </rule>
+
+  <!-- KEV CVE that the feed has not scored yet (23508, severity "-"). Without this it would stay at level 3. -->
+  <rule id="102903" level="10">
+    <if_sid>23508</if_sid>
+    <list field="vulnerability.cve" lookup="match_key">etc/lists/l209/l209-kev-cves</list>
+    <description>L2-09: CISA KEV $(vulnerability.cve) affects $(vulnerability.package.name), severity not yet assigned by the feed</description>
+    <group>l209_kev,vuln_priority,</group>
+  </rule>
+
+</group>
+
+<group name="local,l209,windows,authentication_success,">
+
+  <!-- Scanner account from the scanner, Sunday before the approved window. -->
+  <rule id="102904" level="10">
+    <if_sid>60106</if_sid>
+    <field name="win.eventdata.targetUserName" type="pcre2">(?i)^svc-vulnscan$</field>
+    <field name="win.eventdata.ipAddress">^10.10.10.30$</field>
+    <weekday>sunday</weekday>
+    <time>00:00 - 05:30</time>
+    <description>L2-09: scanner account svc-vulnscan logged on from 10.10.10.30 on Sunday before the scan window; check for a CHG</description>
+    <mitre>
+      <id>T1078.002</id>
+    </mitre>
+    <group>l209_scanner_window,</group>
+  </rule>
+
+  <!-- Scanner account from the scanner, Sunday after the approved window. -->
+  <rule id="102905" level="10">
+    <if_sid>60106</if_sid>
+    <field name="win.eventdata.targetUserName" type="pcre2">(?i)^svc-vulnscan$</field>
+    <field name="win.eventdata.ipAddress">^10.10.10.30$</field>
+    <weekday>sunday</weekday>
+    <time>06:30 - 23:59</time>
+    <description>L2-09: scanner account svc-vulnscan logged on from 10.10.10.30 on Sunday after the scan window; check for a CHG</description>
+    <mitre>
+      <id>T1078.002</id>
+    </mitre>
+    <group>l209_scanner_window,</group>
+  </rule>
+
+</group>

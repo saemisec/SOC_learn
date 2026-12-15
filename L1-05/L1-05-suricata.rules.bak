@@ -1,0 +1,54 @@
+# L1-05 : Network security monitoring - local Suricata rules for the Security Onion sensor (so01, 10.10.10.60).
+#
+# SID range for this chapter: 1130020-1130029 (L1-03 used 1130001-1130009, L1-04 used 1130010-1130019).
+# HOME_NET is 10.10.10.0/24 (L1-03 section 3.12). The attacker segment 10.10.99.0/24 is outside HOME_NET on purpose.
+# Written against the Suricata 8.0 rule documentation (Security Onion 2.4.201+ ships Suricata 8.0.x).
+# ATT&CK version for metadata: v20.1.
+#
+# Add on so01 (Security Onion 2.4.70 and later): SOC > Detections > "+" > NIDS, paste ONE rule per detection,
+# enable it, then wait for the rule update (chapter section 3.3). Do not also drop the file into the old
+# local-rules path; mixing both methods is the classic "rule is there twice / not at all" problem.
+#
+# Test offline FIRST on SRV-LNX01 (no sensor needed):
+#   suricata -T -S L1-05-suricata.rules -c /etc/suricata/suricata.yaml                 # syntax only
+#   suricata -r case.pcap -S L1-05-suricata.rules -l /tmp/l105 -k none \
+#            --set vars.address-groups.HOME_NET="[10.10.10.0/24]"
+#   jq -r 'select(.event_type=="alert") | [.timestamp,.src_ip,.dest_ip,.alert.signature_id,.alert.signature] | @tsv' /tmp/l105/eve.json
+# None of these rules were run by the author against live traffic (chapter section 10, uncertain details).
+#
+# All rules are "alert", never "drop". This is a passive sensor on a mirror port; it cannot block anything.
+
+# ---------------------------------------------------------------------------------------------------------
+# 1. The scenario signature: legacy MSIE 6.0 / Windows XP User-Agent from a LAN host.
+#    Why it is suspicious: no Windows 11 or Server 2022 host in corp.internal runs IE6 on XP. The string is a
+#    hard-coded default in many old commodity malware families and in some old legitimate tools and scanners.
+#    The User-Agent is chosen by the client, so this rule proves only that THIS STRING WAS SENT, nothing more.
+#    Read the chapter section 3.5 for every field.
+# ---------------------------------------------------------------------------------------------------------
+alert http $HOME_NET any -> any any (msg:"L1-05 USER_AGENTS legacy MSIE 6.0 on Windows XP User-Agent from LAN host"; flow:established,to_server; http.user_agent; content:"MSIE 6.0|3b| Windows NT 5.1"; fast_pattern; target:src_ip; classtype:bad-unknown; metadata:created_at 2026_12_11, chapter L1-05, mitre_technique_id T1071.001, attack_version 20.1; sid:1130020; rev:1;)
+
+# ---------------------------------------------------------------------------------------------------------
+# 2. Lab IOCs of ticket T-1046 (exact; only meaningful in this lab). Keep in sync with chapter section 4.
+# ---------------------------------------------------------------------------------------------------------
+alert http $HOME_NET any -> any any (msg:"L1-05 LAB IOC HTTP Host dl.kb-update-check.test"; flow:established,to_server; http.host; content:"dl.kb-update-check.test"; startswith; endswith; target:src_ip; classtype:trojan-activity; metadata:created_at 2026_12_11, chapter L1-05, mitre_technique_id T1071.001; sid:1130021; rev:1;)
+
+alert dns $HOME_NET any -> any any (msg:"L1-05 LAB IOC DNS query kb-update-check.test"; dns.query; content:"kb-update-check.test"; nocase; endswith; target:src_ip; classtype:trojan-activity; metadata:created_at 2026_12_11, chapter L1-05; sid:1130022; rev:1;)
+
+# ---------------------------------------------------------------------------------------------------------
+# 3. The NOISY rule of section 3.12 - first draft, rev 1.
+#    Intent: catch executables moved over SMB inside the LAN (T1570 Lateral Tool Transfer, PsExec-style use of
+#    admin shares T1021.002). Reality in this lab: every boot of WS01/WS02 reads \\DC01\Deploy$\Sysmon\Sysmon64.exe
+#    for the hash check of L1-03-Install-SysmonStartup.ps1, so the rule fires on every reboot.
+#    UNCERTAIN: whether file.name with this header also matches files flowing server->client (a READ from the
+#    share). Test with the offline command above on a PCAP of a reboot before you trust either version.
+# ---------------------------------------------------------------------------------------------------------
+alert smb $HOME_NET any -> $HOME_NET 445 (msg:"L1-05 SMB executable file transferred inside LAN"; flow:established; file.name; content:".exe"; nocase; endswith; classtype:policy-violation; metadata:created_at 2026_12_11, chapter L1-05, mitre_technique_id T1570, mitre_technique_id T1021.002; sid:1130023; rev:1;)
+
+# Result of the Security Onion "Modify" override of section 3.12 (shown here as text so it can be tested offline).
+# Replace the rev:1 rule above with this one in an offline test; on so01 the override does it for you.
+# The exclusion is exact (file name only), and rule 1130024 covers the gap it creates.
+#alert smb $HOME_NET any -> $HOME_NET 445 (msg:"L1-05 SMB executable file transferred inside LAN"; flow:established; file.name; content:".exe"; nocase; endswith; content:!"sysmon64.exe"; nocase; classtype:policy-violation; metadata:created_at 2026_12_11, updated_at 2026_12_11, chapter L1-05, mitre_technique_id T1570, mitre_technique_id T1021.002; sid:1130023; rev:2;)
+
+# Companion rule: the excluded name moving between any hosts OTHER than the deploy share on DC01.
+# An attacker who names a tool Sysmon64.exe to hide behind the exclusion still alerts here.
+alert smb $HOME_NET any -> ![10.10.10.10] 445 (msg:"L1-05 SMB Sysmon64.exe transferred to/from a host that is not the DC01 deploy share"; flow:established; file.name; content:"sysmon64.exe"; nocase; endswith; classtype:policy-violation; metadata:created_at 2026_12_11, chapter L1-05, mitre_technique_id T1570, mitre_technique_id T1036.005; sid:1130024; rev:1;)

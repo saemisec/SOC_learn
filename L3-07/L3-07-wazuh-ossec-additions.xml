@@ -1,0 +1,62 @@
+<!--
+  L3-07 : additions to /var/ossec/etc/ossec.conf on the Wazuh manager (10.10.10.50). NOT a standalone file.
+  Put each block at the top level of <ossec_config>, next to the L3-06 integration. Then:
+      /var/ossec/bin/wazuh-analysisd -t && systemctl restart wazuh-manager
+      grep -iE "integratord|l307" /var/ossec/logs/ossec.log | tail
+  Debug: integrator.debug=2 in /var/ossec/etc/local_internal_options.conf, restart, read
+  /var/ossec/logs/integrations.log; set it back afterwards (chapter section 3.7).
+
+  Options checked against the Wazuh 4.x "Integration with external APIs" page (December 2026): name, hook_url,
+  api_key, level, rule_id, group, event_location, alert_format (json, mandatory since 4.7.0), options.
+  A custom integration name MUST start with "custom-".
+-->
+
+<!-- 1. The glue. Keys are NOT here: integratord passes <api_key> as a process argument, visible in `ps` on the
+        manager (L3-06 section 3.8). The glue reads its keys from /var/ossec/etc/l307-soar.json (root:wazuh 640).
+        <hook_url> is only informational for the script; the config file wins.
+        <rule_id> is an explicit, short list on purpose: start with the alerts a human must see in a case.
+          101411 101412 101415  L1-04 HTML smuggling / LNK interpreter / container detonation chain
+          101420 101421         L1-04 phishing IOC in DNS / command line
+          103620                L3-06 MISP hit (created by the manager: host is in data.source.*)
+          103630 103631         L3-06 VX-217 behaviours
+          103700                L3-07 pipeline canary
+        If you set both <rule_id> and <level>, an alert must match both (chapter 10.4: verify in your build). -->
+  <integration>
+    <name>custom-l307-thehive.py</name>
+    <hook_url>http://hive01.corp.internal:9000</hook_url>
+    <rule_id>101411,101412,101415,101420,101421,103620,103630,103631,103700</rule_id>
+    <alert_format>json</alert_format>
+  </integration>
+
+<!-- 2. The active-response command used ONLY by the Shuffle approval workflow through the Wazuh API
+        (PUT /active-response). executable = the file name in the agent's active-response\bin folder:
+          C:\Program Files (x86)\ossec-agent\active-response\bin\l307-isolate.cmd
+        timeout_allowed no: release is a human decision (L1-07-Set-HostIsolation.ps1 -Disable), not a timer. -->
+  <command>
+    <name>l307-isolate</name>
+    <executable>l307-isolate.cmd</executable>
+    <timeout_allowed>no</timeout_allowed>
+  </command>
+
+<!-- 3. ONLY if the API answers that the command is unknown or not configured (chapter 10.4): an
+        <active-response> block bound to rule 103799, which never fires. It makes the command known to the
+        active-response module without ever starting it from a rule. Leave it commented out first.
+  <active-response>
+    <disabled>no</disabled>
+    <command>l307-isolate</command>
+    <location>defined-agent</location>
+    <agent_id>004</agent_id>
+    <rules_id>103799</rules_id>
+  </active-response>
+-->
+
+<!-- 4. Option A from chapter section 2.6 (NOT used in this chapter): the built-in Shuffle integration, which sends
+        every matching alert straight to a Shuffle webhook and lets Shuffle do everything. Kept here only for
+        comparison. Do not enable it together with block 1 for the same rules, or every alert is handled twice.
+  <integration>
+    <name>shuffle</name>
+    <hook_url>https://shuf01.corp.internal:3443/api/v1/hooks/webhook_REPLACE_WITH_UUID</hook_url>
+    <level>10</level>
+    <alert_format>json</alert_format>
+  </integration>
+-->

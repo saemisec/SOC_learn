@@ -1,0 +1,255 @@
+# L2-04 : Linux forensics and incident response
+# Sigma rules for the detections of this chapter, for SIEMs other than Wazuh. DEFENSIVE detection content.
+# Format: Sigma rule specification 2.x, several rules in one file separated by "---".
+# Convert with sigma-cli (L3-02), e.g.:
+#   sigma convert -t <backend> -p <pipeline> L2-04-sigma-rules.yml
+# Log sources used:
+#   linux / process_creation : Sysmon for Linux style fields (Image, ParentImage, CommandLine, User)
+#   linux / auditd           : raw auditd records (type, key, uid, exe, a0..aN)
+#   webserver                : access log fields (cs-method, cs-uri-stem, sc-status, c-ip)
+# SigmaHQ already has a broader "Linux Webshell Indicators" rule (id 818f7b24-0fba-4c49-a073-8b755573b9c7);
+# rule 1 here is the narrow lab variant and does not replace it.
+# ATT&CK v20.1 tags. Status "experimental": NOT converted or tested in the writing environment.
+# Every rule lists its known false positives. Test with the sample lines in L2-04-sample-evidence.md.
+
+title: L2-04 Web Server Process Spawns Shell or Discovery Tool
+id: 3f6b2c1e-8a47-4d0b-9c5e-2a1f7d4e6b10
+status: experimental
+description: A web server worker (apache2, httpd, nginx, php-fpm) starts a shell or a discovery or transfer tool. Typical of a web shell executing commands.
+references:
+    - https://attack.mitre.org/techniques/T1505/003/
+author: L2-04 handbook
+date: 2027-02-01
+tags:
+    - attack.persistence
+    - attack.t1505.003
+    - attack.execution
+    - attack.t1059.004
+logsource:
+    product: linux
+    category: process_creation
+detection:
+    selection_parent:
+        ParentImage|endswith:
+            - '/apache2'
+            - '/httpd'
+            - '/nginx'
+            - '/php-fpm'
+            - '/php-fpm8.3'
+            - '/lighttpd'
+    selection_child:
+        Image|endswith:
+            - '/sh'
+            - '/bash'
+            - '/dash'
+            - '/id'
+            - '/whoami'
+            - '/uname'
+            - '/hostname'
+            - '/cat'
+            - '/curl'
+            - '/wget'
+            - '/nc'
+            - '/ncat'
+            - '/python3'
+            - '/perl'
+            - '/crontab'
+    filter_main_apache_ctl:
+        CommandLine|contains: 'apache2ctl'
+    condition: selection_parent and selection_child and not 1 of filter_main_*
+falsepositives:
+    - Web applications that legitimately call system tools (image converters, mail via sendmail wrapper, health checks)
+    - Control panels (cPanel, Plesk, Webmin) on the same server
+level: high
+---
+title: L2-04 Auditd Execve By Web Server Account
+id: 7c2d9e40-1b5a-4f63-8e21-c4a90b3d5f72
+status: experimental
+description: auditd SYSCALL execve record where the real uid is the web server account (33 = www-data on Debian/Ubuntu) and the executable is a shell or discovery tool. Works without process-parent data.
+references:
+    - https://attack.mitre.org/techniques/T1505/003/
+author: L2-04 handbook
+date: 2027-02-01
+tags:
+    - attack.persistence
+    - attack.t1505.003
+logsource:
+    product: linux
+    service: auditd
+detection:
+    selection:
+        type: 'SYSCALL'
+        syscall: 'execve'
+        uid: '33'
+        exe|endswith:
+            - '/bash'
+            - '/dash'
+            - '/sh'
+            - '/id'
+            - '/whoami'
+            - '/uname'
+            - '/curl'
+            - '/wget'
+            - '/nc'
+            - '/python3'
+    condition: selection
+falsepositives:
+    - Same as the process_creation rule. On RHEL-family systems the apache uid differs; adjust uid.
+    - Some auditd setups log syscall as a number (59 on x86_64) instead of a name; adjust the field value.
+level: high
+---
+title: L2-04 Script File Created In Web Upload Directory
+id: a91e5b37-6c08-4d2f-b7a4-0f3e8c21d956
+status: experimental
+description: A server-side script file is created in an upload-type directory under a web root.
+references:
+    - https://attack.mitre.org/techniques/T1505/003/
+author: L2-04 handbook
+date: 2027-02-01
+tags:
+    - attack.persistence
+    - attack.t1505.003
+logsource:
+    product: linux
+    category: file_event
+detection:
+    selection_root:
+        TargetFilename|startswith:
+            - '/var/www/'
+            - '/srv/www/'
+            - '/usr/share/nginx/'
+    selection_dir:
+        TargetFilename|contains:
+            - '/upload'
+            - '/files/'
+            - '/media/'
+            - '/images/'
+            - '/tmp/'
+            - '/cache/'
+    selection_ext:
+        TargetFilename|endswith:
+            - '.php'
+            - '.phtml'
+            - '.phar'
+            - '.php5'
+            - '.php7'
+    condition: all of selection_*
+falsepositives:
+    - CMS plugin installs that unpack into an uploads folder (rare, usually by an admin and during a change window)
+level: high
+---
+title: L2-04 Web Request To Script In Upload Directory
+id: 5d8f0a62-3e19-47c1-a2b6-9e4c7f10d3a8
+status: experimental
+description: HTTP request to a PHP-type file inside an upload-type directory. Upload folders should serve static content only.
+references:
+    - https://attack.mitre.org/techniques/T1505/003/
+author: L2-04 handbook
+date: 2027-02-01
+tags:
+    - attack.persistence
+    - attack.t1505.003
+logsource:
+    category: webserver
+detection:
+    selection_dir:
+        cs-uri-stem|contains:
+            - '/upload'
+            - '/files/'
+            - '/media/'
+            - '/images/'
+            - '/cache/'
+    selection_ext:
+        cs-uri-stem|endswith:
+            - '.php'
+            - '.phtml'
+            - '.phar'
+    condition: all of selection_*
+falsepositives:
+    - Applications that keep handler scripts in a folder named "files" or "media" (baseline the application first)
+level: high
+---
+title: L2-04 Write To Dynamic Linker Preload File
+id: c40e7b19-2f6d-4a85-91d3-6b2e8f0a7c54
+status: experimental
+description: The global preload file /etc/ld.so.preload is created or written. It is normally absent or empty; an entry loads a library into every dynamically linked program.
+references:
+    - https://attack.mitre.org/techniques/T1574/006/
+author: L2-04 handbook
+date: 2027-02-01
+tags:
+    - attack.stealth
+    - attack.t1574.006
+logsource:
+    product: linux
+    service: auditd
+detection:
+    selection:
+        type: 'PATH'
+        name: '/etc/ld.so.preload'
+    condition: selection
+falsepositives:
+    - Security or performance agents that deliberately use the global preload file (document them by name)
+level: high
+---
+title: L2-04 Timestomp With Touch Reference Or Date
+id: 9b17d3c5-4e2a-48f0-b6d1-2c7a0e95f318
+status: experimental
+description: touch run with a reference file or an explicit time, which sets atime/mtime to a chosen value. ctime and birth time are not changed this way.
+references:
+    - https://attack.mitre.org/techniques/T1070/006/
+author: L2-04 handbook
+date: 2027-02-01
+tags:
+    - attack.stealth
+    - attack.t1070.006
+logsource:
+    product: linux
+    category: process_creation
+detection:
+    selection_img:
+        Image|endswith: '/touch'
+    selection_args:
+        CommandLine|contains:
+            - ' -r '
+            - ' --reference'
+            - ' -t '
+            - ' -d '
+            - ' --date'
+    condition: all of selection_*
+falsepositives:
+    - Build and packaging scripts that set reproducible timestamps
+    - Backup and restore tools
+level: medium
+---
+title: L2-04 Shell History Tampering
+id: 6e4a1f08-d27b-4c93-8f5e-31b0c9a7e2d6
+status: experimental
+description: Removal, truncation or redirection to /dev/null of a shell history file. Shell builtins (history -c, unset HISTFILE) do not create processes and are not covered.
+references:
+    - https://attack.mitre.org/techniques/T1070/003/
+author: L2-04 handbook
+date: 2027-02-01
+tags:
+    - attack.stealth
+    - attack.t1070.003
+logsource:
+    product: linux
+    category: process_creation
+detection:
+    selection_img:
+        Image|endswith:
+            - '/rm'
+            - '/shred'
+            - '/truncate'
+            - '/ln'
+    selection_args:
+        CommandLine|contains:
+            - '.bash_history'
+            - '.zsh_history'
+            - '.sh_history'
+    condition: all of selection_*
+falsepositives:
+    - Users cleaning their own history on purpose (policy question)
+    - Image preparation scripts before templating a VM
+level: medium

@@ -1,0 +1,157 @@
+# L3-02 : pySigma processing pipeline - Sigma field names -> fields of documents in the Wazuh 4.x indexer
+# (wazuh-alerts-* and wazuh-archives-*, where the decoded event sits under "data.").
+#
+# Purpose: convert the Sigma rules of this handbook into Lucene queries for BACKTESTS on wazuh-archives-* and for
+# Discover / Threat Hunting. It does NOT produce Wazuh XML rules (no backend does; chapter 2.6).
+#
+# Use on SRV-LNX01 (sigma-cli 4.1.2, pySigma 2.4.0, pySigma-backend-opensearch installed with "sigma plugin install opensearch"):
+#   sigma convert -t opensearch -p L3-02-pysigma-wazuh-pipeline.yml L3-02-sigma-rules.yml
+#   sigma convert -t opensearch -p L3-02-pysigma-wazuh-pipeline.yml -f monitor_rule L3-02-sigma-rules.yml   # OpenSearch Alerting JSON
+# List what the installed backend supports:  sigma list targets ; sigma list formats opensearch
+#
+# Written against the pySigma processing-pipeline YAML format (name / priority / transformations, item types
+# field_name_mapping, add_condition, drop_detection_item, rule_conditions of type logsource). The YAML key names were
+# taken from the pySigma documentation of 0.x/1.x; pySigma 1.0 renamed "*_cond_not" keys to "*_condition_negation"
+# (not used here). Re-check against the docs of your installed version if conversion reports an unknown key.
+#
+# Field names on the right were taken from the earlier chapters of this handbook (L1-02, BASE-02, L3-01 queries).
+# Verify one of each with:  GET wazuh-archives-4.x-*/_mapping/field/data.win.eventdata.commandLine
+#
+# Known semantic gaps (also in chapter 3.4):
+#   1. Case: Sigma string matching is case-insensitive; Lucene wildcard queries on keyword fields are case-sensitive.
+#      A backtest can miss "REG.EXE SAVE HKLM\SAM" while the Wazuh rule (?i) catches it. Every test set has one
+#      upper-case variant to expose this.
+#   2. |re: Lucene regex has no \s, no (?i), no look-around and is anchored to the whole term.
+#   3. auditd: Sigma sees one record per event; Wazuh groups SYSCALL+EXECVE+PATH into one document, so "type: EXECVE"
+#      would never match. The pipeline drops that detection item.
+#   4. Defender 5007: NewValue is mapped to the rendered message. A long message may exceed the keyword ignore_above of
+#      the Wazuh template and then is not searchable as keyword (NOT verified).
+
+name: L3-02 Wazuh 4.14 indexer fields (lab corp.internal)
+priority: 30
+transformations:
+
+  # ---------- 1. Windows (Sysmon, Security, Defender) ----------
+  - id: l302_windows_fields
+    type: field_name_mapping
+    mapping:
+      EventID: data.win.system.eventID
+      Channel: data.win.system.channel
+      Provider_Name: data.win.system.providerName
+      Computer: data.win.system.computer
+      Image: data.win.eventdata.image
+      OriginalFileName: data.win.eventdata.originalFileName
+      CommandLine: data.win.eventdata.commandLine
+      CurrentDirectory: data.win.eventdata.currentDirectory
+      User: data.win.eventdata.user
+      IntegrityLevel: data.win.eventdata.integrityLevel
+      Hashes: data.win.eventdata.hashes
+      ParentImage: data.win.eventdata.parentImage
+      ParentCommandLine: data.win.eventdata.parentCommandLine
+      ParentUser: data.win.eventdata.parentUser
+      TargetObject: data.win.eventdata.targetObject
+      Details: data.win.eventdata.details
+      EventType: data.win.eventdata.eventType
+      TargetFilename: data.win.eventdata.targetFilename
+      SourceImage: data.win.eventdata.sourceImage
+      TargetImage: data.win.eventdata.targetImage
+      GrantedAccess: data.win.eventdata.grantedAccess
+      TaskName: data.win.eventdata.taskName
+      TaskContent: data.win.eventdata.taskContent
+      SubjectUserName: data.win.eventdata.subjectUserName
+      TargetUserName: data.win.eventdata.targetUserName
+      NewValue: data.win.system.message
+      OldValue: data.win.system.message
+    rule_conditions:
+      - type: logsource
+        product: windows
+
+  # ---------- 2. Linux auditd (BASE-02 audit.rules, key base02_exec) ----------
+  - id: l302_auditd_drop_record_type
+    type: drop_detection_item
+    field_name_conditions:
+      - type: include_fields
+        fields:
+          - type
+    rule_conditions:
+      - type: logsource
+        product: linux
+        service: auditd
+
+  - id: l302_auditd_fields
+    type: field_name_mapping
+    mapping:
+      a0: data.audit.execve.a0
+      a1: data.audit.execve.a1
+      a2: data.audit.execve.a2
+      a3: data.audit.execve.a3
+      a4: data.audit.execve.a4
+      a5: data.audit.execve.a5
+      exe: data.audit.exe
+      comm: data.audit.command
+      key: data.audit.key
+      auid: data.audit.auid
+      uid: data.audit.uid
+      success: data.audit.success
+    rule_conditions:
+      - type: logsource
+        product: linux
+        service: auditd
+
+  # ---------- 3. Log source conditions (added AFTER the mapping, so the names are already final) ----------
+  - id: l302_cond_process_creation
+    type: add_condition
+    conditions:
+      data.win.system.channel: 'Microsoft-Windows-Sysmon/Operational'
+      data.win.system.eventID: '1'
+    rule_conditions:
+      - type: logsource
+        product: windows
+        category: process_creation
+
+  - id: l302_cond_registry_set
+    type: add_condition
+    conditions:
+      data.win.system.channel: 'Microsoft-Windows-Sysmon/Operational'
+      data.win.system.eventID: '13'
+    rule_conditions:
+      - type: logsource
+        product: windows
+        category: registry_set
+
+  - id: l302_cond_process_access
+    type: add_condition
+    conditions:
+      data.win.system.channel: 'Microsoft-Windows-Sysmon/Operational'
+      data.win.system.eventID: '10'
+    rule_conditions:
+      - type: logsource
+        product: windows
+        category: process_access
+
+  - id: l302_cond_security
+    type: add_condition
+    conditions:
+      data.win.system.channel: 'Security'
+    rule_conditions:
+      - type: logsource
+        product: windows
+        service: security
+
+  - id: l302_cond_windefend
+    type: add_condition
+    conditions:
+      data.win.system.channel: 'Microsoft-Windows-Windows Defender/Operational'
+    rule_conditions:
+      - type: logsource
+        product: windows
+        service: windefend
+
+  - id: l302_cond_auditd
+    type: add_condition
+    conditions:
+      data.audit.key: 'base02_exec'
+    rule_conditions:
+      - type: logsource
+        product: linux
+        service: auditd

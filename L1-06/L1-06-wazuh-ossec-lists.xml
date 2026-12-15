@@ -1,0 +1,24 @@
+<!--
+  L1-06 : Threat intelligence for triage
+  CDB list declarations for /var/ossec/etc/ossec.conf on the Wazuh manager (10.10.10.50).
+
+  Do NOT paste this as a new <ruleset> block. Open ossec.conf, find the existing <ruleset> ... </ruleset>
+  and add the four <list> lines below next to the default <list> entries already there.
+
+  Paths are relative to /var/ossec. The files are written by L1-06-feed-to-cdb.py into /var/ossec/etc/lists/l106/.
+  The plain-text file is the source; analysisd compiles it when it starts (restart the manager after a change).
+  The files must exist (even empty) before the restart, and must be readable by the wazuh user:
+    mkdir -p /var/ossec/etc/lists/l106
+    touch /var/ossec/etc/lists/l106/l106-{ip-high,ip-low,domain-high,domain-low}
+    chown -R wazuh:wazuh /var/ossec/etc/lists/l106
+
+  Check after the restart:
+    /var/ossec/bin/wazuh-analysisd -t
+    grep -i "l106" /var/ossec/logs/ossec.log | tail -n 5      (no ERROR or WARNING lines expected)
+-->
+
+<!-- inside the existing <ruleset> of ossec.conf -->
+    <list>etc/lists/l106/l106-ip-high</list>
+    <list>etc/lists/l106/l106-ip-low</list>
+    <list>etc/lists/l106/l106-domain-high</list>
+    <list>etc/lists/l106/l106-domain-low</list>

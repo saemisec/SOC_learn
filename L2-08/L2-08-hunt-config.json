@@ -1,0 +1,27 @@
+{
+  "_comment": "L2-08 : config for L2-08-cloud-hunt.py. Values are for the constructed tenant corp.example of chapter L2-08. Replace every value for a real client. Treat a client copy of this file as CONFIDENTIAL (it maps their egress IPs).",
+  "org_domains": ["corp.example", "corpexample.onmicrosoft.com"],
+  "known_egress": [
+    {"cidr": "192.0.2.10/32", "label": "Dubai office internet egress"},
+    {"cidr": "192.0.2.200/32", "label": "company SSE/VPN egress, Frankfurt PoP"}
+  ],
+  "mobile_carrier_asn": [64498],
+  "hosting_asn": [64500, 64501, 64502],
+  "impossible_travel": {
+    "max_kmh": 900,
+    "min_km": 500,
+    "only_success": true
+  },
+  "mfa_fatigue": {
+    "error_codes": [500121],
+    "threshold": 5,
+    "window_minutes": 15
+  },
+  "inbox_rule": {
+    "suspicious_folders": ["rss feeds", "rss subscriptions", "conversation history", "archive", "junk email", "deleted items", "notes"],
+    "finance_keywords": ["invoice", "payment", "remittance", "bank", "wire", "iban", "swift", "transfer", "statement", "payroll"],
+    "forward_params": ["ForwardTo", "ForwardAsAttachmentTo", "RedirectTo"]
+  },
+  "risky_scopes": ["Mail.Read", "Mail.ReadWrite", "Mail.Send", "MailboxSettings.ReadWrite", "Files.Read.All", "Files.ReadWrite.All", "Sites.Read.All", "Sites.ReadWrite.All", "Contacts.Read", "offline_access", "full_access_as_user", "EWS.AccessAsUser.All"],
+  "mfa_registration_window_minutes": 120
+}

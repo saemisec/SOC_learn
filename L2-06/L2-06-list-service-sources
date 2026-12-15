@@ -1,0 +1,3 @@
+10.10.10.10:DC01 itself (local service logons show up with the DC address)
+127.0.0.1:loopback
+"::1":loopback IPv6 (quoted because the key contains colons)

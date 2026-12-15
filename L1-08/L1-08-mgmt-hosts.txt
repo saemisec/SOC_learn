@@ -1,0 +1,2 @@
+10.10.10.30:SRV-LNX01 jump and analysis host (L1-03 as-built)
+10.10.10.50:wazuh manager, syslog collection only

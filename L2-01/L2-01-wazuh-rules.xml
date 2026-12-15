@@ -1,0 +1,104 @@
+<!--
+  L2-01 : The incident response process
+  Containment-verification rules (chapter sections 2.11, 3.9 and playbook PB-01 steps D5 and E).
+
+  Idea: containment is a claim. These rules turn the claim into something the SIEM keeps testing.
+  When an account is contained in an incident, its name goes into a CDB list. Any later use of that
+  name (success, failure, Kerberos, re-enable) raises an alert that names the incident.
+
+  Rule ID range used by L2-01: 102100-102199 (L1 chapters use 101200-101699).
+
+  Install on the Wazuh manager (10.10.10.50), root:
+    mkdir -p /var/ossec/etc/lists/l201
+    touch /var/ossec/etc/lists/l201/l201-contained-accounts
+    chown -R wazuh:wazuh /var/ossec/etc/lists/l201
+    # add inside the EXISTING <ruleset> block of /var/ossec/etc/ossec.conf (same method as L1-06):
+    #   <list>etc/lists/l201/l201-contained-accounts</list>
+    cp L2-01-wazuh-rules.xml /var/ossec/etc/rules/
+    chown wazuh:wazuh /var/ossec/etc/rules/L2-01-wazuh-rules.xml && chmod 660 /var/ossec/etc/rules/L2-01-wazuh-rules.xml
+    /var/ossec/bin/wazuh-analysisd -t && systemctl restart wazuh-manager
+
+  List format (plain text, one key per line, key:value). The value is the incident ID, for the analyst only:
+    s.rahimi:INC-2027-001
+    S.Rahimi:INC-2027-001
+    S.RAHIMI:INC-2027-001
+  Why three lines: match_key is an exact, case-sensitive lookup, and Windows writes TargetUserName in 4625/4776
+  the way the client typed it. Add the spellings you see in your own events. (Not verified for every event ID:
+  chapter section 10.4.)
+  After every change to the list: systemctl restart wazuh-manager   (4.x compiles lists when analysisd starts).
+  Remove the lines when the incident is closed and the account is rebuilt, and record that in the ticket.
+
+  Built against the Wazuh 4.14.11 ruleset. Built-in parents used (re-check after every upgrade):
+    authentication_success group   Windows 4624 rules (e.g. 60106)
+    authentication_failed group    Windows 4625 rules (e.g. 60122), same parent choice as L1-03 rule 101301
+    60103, 60104                   Windows audit success / audit failure (generic parents)
+    60109                          User account enabled or created (4720, 4722)  - ID from memory, verify
+  Shadowing risk (L1-02 section 2.6): a built-in sibling that matches first hides these rules.
+  Test each sample event with the logtest API (log_format eventchannel), as in L1-02 section 3.7.4.
+
+  ATT&CK version for <mitre> IDs: v20.1. T1078.002 = Valid Accounts: Domain Accounts.
+-->
+
+<group name="local,l201,incident_response,containment_check,">
+
+  <!-- A contained account logged on successfully. Containment failed, was reverted, or the list is stale. -->
+  <rule id="102100" level="14">
+    <if_group>authentication_success</if_group>
+    <field name="win.system.eventID">^4624$</field>
+    <list field="win.eventdata.targetUserName" lookup="match_key">etc/lists/l201/l201-contained-accounts</list>
+    <description>L2-01: CONTAINED account $(win.eventdata.targetUserName) logged on to $(win.system.computer) from $(win.eventdata.ipAddress), logon type $(win.eventdata.logonType)</description>
+    <mitre>
+      <id>T1078.002</id>
+    </mitre>
+  </rule>
+
+  <!-- Someone still tries the contained account (4625). Expected sub status after Disable-ADAccount: 0xc0000072.
+       This is good news and bad news: containment holds, and the actor is still active. -->
+  <rule id="102101" level="10">
+    <if_group>authentication_failed</if_group>
+    <field name="win.system.eventID">^4625$</field>
+    <list field="win.eventdata.targetUserName" lookup="match_key">etc/lists/l201/l201-contained-accounts</list>
+    <description>L2-01: logon attempt with CONTAINED account $(win.eventdata.targetUserName) on $(win.system.computer) from $(win.eventdata.ipAddress) (sub status $(win.eventdata.subStatus))</description>
+    <mitre>
+      <id>T1078.002</id>
+    </mitre>
+  </rule>
+
+  <!-- Kerberos or NTLM validation for a contained account on the DC (4768 TGT request, 4771 pre-auth failure,
+       4776 NTLM credential validation). Seen on DC01 even when the target host has no agent. -->
+  <rule id="102102" level="10">
+    <if_sid>60103, 60104</if_sid>
+    <field name="win.system.eventID">^(4768|4771|4776)$</field>
+    <list field="win.eventdata.targetUserName" lookup="match_key">etc/lists/l201/l201-contained-accounts</list>
+    <description>L2-01: DC saw authentication for CONTAINED account $(win.eventdata.targetUserName) (event $(win.system.eventID)) on $(win.system.computer)</description>
+    <mitre>
+      <id>T1078.002</id>
+    </mitre>
+  </rule>
+
+  <!-- A contained account was enabled again (4722). Either the planned recovery step, or somebody undoing
+       containment. The ticket decides which. -->
+  <rule id="102103" level="14">
+    <if_sid>60109</if_sid>
+    <field name="win.system.eventID">^4722$</field>
+    <list field="win.eventdata.targetUserName" lookup="match_key">etc/lists/l201/l201-contained-accounts</list>
+    <description>L2-01: CONTAINED account $(win.eventdata.targetUserName) was re-enabled by $(win.eventdata.subjectUserName) on $(win.system.computer)</description>
+    <mitre>
+      <id>T1098</id>
+    </mitre>
+  </rule>
+
+</group>
+
+<!-- Network containment marker. The playbook adds a MikroTik drop rule with log-prefix "INC-<year>-<nnn>".
+     Every hit means the contained source is still trying. Child of L1-02 rule 101201 for the same reason as
+     L1-03 rules 101305/101306 (101201 would otherwise win as the first matching child of 101200). -->
+<group name="local,l201,incident_response,containment_check,firewall,">
+
+  <rule id="102110" level="8">
+    <if_sid>101201</if_sid>
+    <regex>INC-\d\d\d\d-\d\d\d </regex>
+    <description>L2-01: contained source $(srcip) still trying -> $(dstip):$(dstport) (dropped by incident rule on MikroTik)</description>
+  </rule>
+
+</group>

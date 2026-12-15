@@ -1,0 +1,239 @@
+<!--
+  L2-02 : Windows forensics
+  Detection rules that come out of the forensic case INC-2027-002 (chapter sections 4, 5 and 10).
+
+  Two ideas:
+    1. A renamed or copied Windows utility running from a user-writable folder (the "BonusCalc.exe" case:
+       a copy of curl.exe renamed and started from Downloads). Sysmon OriginalFileName does not change
+       when the file is renamed. That is the whole detection.
+    2. Anti-forensics: the commands that destroy exactly the artifacts this chapter depends on
+       (Prefetch, USN journal, event logs, shadow copies, timestamps, user-activity registry keys).
+       If the SIEM saw the command, the analyst knows which artifacts to distrust before opening them.
+
+    3. Telemetry loss and borrowed credentials (rules 102240, 102241), added after the case: the agent on WS01 was
+       stopped from a runas session with CORP\it.admin before the renamed curl ran.
+
+  Rule ID range used by L2-02: 102200-102299.
+  (BASE chapters: 100xxx. L1 chapters: 101200-101799. L2-01: 102100-102199. L3-08: 103800-103899.)
+
+  Install on the Wazuh manager (10.10.10.50), root:
+    cp L2-02-wazuh-rules.xml /var/ossec/etc/rules/
+    chown wazuh:wazuh /var/ossec/etc/rules/L2-02-wazuh-rules.xml && chmod 660 /var/ossec/etc/rules/L2-02-wazuh-rules.xml
+    /var/ossec/bin/wazuh-analysisd -t && systemctl restart wazuh-manager
+
+  Built against the Wazuh 4.14.11 ruleset. Built-in parents used (IDs as recorded in L1-07; re-check after every upgrade):
+    61603  Sysmon event 1 (process creation), group sysmon_event1, level 0      0595-win-sysmon_rules.xml
+    61604  Sysmon event 2 (file creation time changed)                          0595. ID INFERRED from the 61602+N pattern
+                                                                                (61613 = event 11, 61615 = event 13 in L1-07).
+    61614  Sysmon event 12 (registry key or value created or deleted)           0595. Same inference.
+    60103  Security AUDIT_SUCCESS (generic parent, used here for 4688 and 4648) 0580-win-security_rules.xml
+    506    Wazuh agent stopped (level 3)                                        0015-ossec_rules.xml. From community posts,
+                                                                                NOT verified in the official docs.
+  61604 and 61614 are NOT verified. Open 0595-win-sysmon_rules.xml on the manager before relying on 102230 and 102231.
+  Shadowing risk (L1-02 section 2.6): built-in rules in 0800-sysmon_id_1.xml use if_group sysmon_event1 and can match
+  the same event first. Test every simulation with the logtest API (log_format eventchannel, L1-02 section 3.7.4).
+  If the final rule is a built-in one, add its ID to <if_sid>.
+
+  Field names: win.eventdata.* with a lower-case first letter (L1-02).
+    Sysmon 1 : image, originalFileName, commandLine, parentImage, user
+    Sysmon 2 : image, targetFilename, creationUtcTime, previousCreationUtcTime
+    Sysmon 12: eventType, targetObject, image
+    4688     : newProcessName, commandLine, parentProcessName, subjectUserName
+  4688 has no OriginalFileName. That is why rule 102200 / 102201 exist only for Sysmon.
+
+  Requires on WS01, WS02, DC01: Sysmon (L1-03) and 4688 with command line (GPO BASE01-Audit-Baseline).
+  Sysmon events 2 and 12 depend on the sysmon-modular config. If the config does not include the path or key,
+  the event is never written and 102230 / 102231 stay silent. Chapter section 10.4 lists this as unverified.
+
+  ATT&CK version for <mitre> IDs: v20.1 (TA0005 = Stealth, TA0112 = Defense Impairment; T1685.x replaced
+  T1562.x and T1070.001 in v19, as recorded in BASE-01).
+  NOT TESTED on a live manager. The first run in the lab is the real test.
+-->
+
+<!-- ===================== 1. Windows utilities outside their home ===================== -->
+<group name="local,l202,windows,sysmon,masquerading,">
+
+  <!-- A Windows utility (by PE OriginalFileName) running from outside System32 / SysWOW64 / WinSxS.
+       Catches a renamed copy and a plain copy. Legit exceptions exist (a vendor that ships its own curl,
+       a developer folder): tune with a negate field on win.eventdata.image, never by deleting the rule. -->
+  <rule id="102200" level="10">
+    <if_sid>61603</if_sid>
+    <field name="win.eventdata.originalFileName" type="pcre2">(?i)^(curl|certutil|bitsadmin|esentutl|expand|extrac32|finger|ftp|hh|mshta|msiexec|regsvr32|rundll32|wscript|cscript|cmd|powershell|reg|schtasks|wmic|bcdedit|vssadmin|wevtutil|fsutil|net|net1|nltest|whoami)\.exe$</field>
+    <field name="win.eventdata.image" type="pcre2" negate="yes">(?i)^c:\\windows\\(system32|syswow64|winsxs)\\</field>
+    <description>L2-02: Windows utility $(win.eventdata.originalFileName) running from a non-system path: $(win.eventdata.image) (user $(win.eventdata.user), parent $(win.eventdata.parentImage))</description>
+    <mitre>
+      <id>T1036.003</id>
+    </mitre>
+  </rule>
+
+  <!-- The INC-2027-002 pattern: curl renamed. OriginalFileName says curl.exe, the file name does not. -->
+  <rule id="102201" level="12">
+    <if_sid>102200</if_sid>
+    <field name="win.eventdata.originalFileName" type="pcre2">(?i)^curl\.exe$</field>
+    <field name="win.eventdata.image" type="pcre2" negate="yes">(?i)\\curl\.exe$</field>
+    <description>L2-02: renamed curl.exe executed as $(win.eventdata.image), command line: $(win.eventdata.commandLine)</description>
+    <mitre>
+      <id>T1036.003</id>
+      <id>T1105</id>
+    </mitre>
+  </rule>
+
+</group>
+
+<!-- ===================== 2. Anti-forensics on the command line (Sysmon 1) ===================== -->
+<group name="local,l202,windows,sysmon,anti_forensics,">
+
+  <!-- Prefetch deleted by a command. Prefetch is the strongest single execution artifact on a client. -->
+  <rule id="102210" level="10">
+    <if_sid>61603</if_sid>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)(\bdel\b|\berase\b|remove-item|\bri\b|\brm\b|\brmdir\b|\brd\b).*\\windows\\prefetch\b</field>
+    <description>L2-02: Prefetch deletion by command on $(win.system.computer): $(win.eventdata.commandLine) (user $(win.eventdata.user))</description>
+    <mitre>
+      <id>T1070.004</id>
+    </mitre>
+  </rule>
+
+  <!-- USN journal deleted. Removes the file-system change history the timeline depends on. -->
+  <rule id="102211" level="12">
+    <if_sid>61603</if_sid>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)fsutil(\.exe)?"?\s+usn\s+deletejournal</field>
+    <description>L2-02: USN journal deletion on $(win.system.computer): $(win.eventdata.commandLine) (user $(win.eventdata.user))</description>
+    <mitre>
+      <id>T1070</id>
+    </mitre>
+  </rule>
+
+  <!-- Event log cleared or disabled from the command line. 1102 (Security) and 104 (System) show the result;
+       this rule shows the attempt and the process that made it. -->
+  <rule id="102212" level="12">
+    <if_sid>61603</if_sid>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)(wevtutil(\.exe)?"?\s+(cl|clear-log)\b|clear-eventlog\b|remove-eventlog\b|wevtutil(\.exe)?"?\s+(sl|set-log)\b.*/e(nabled)?:false)</field>
+    <description>L2-02: event log cleared or disabled on $(win.system.computer): $(win.eventdata.commandLine) (user $(win.eventdata.user))</description>
+    <mitre>
+      <id>T1685.005</id>
+      <id>T1685.001</id>
+    </mitre>
+  </rule>
+
+  <!-- Shadow copies deleted. Older copies of hives, Prefetch, $MFT and event logs live in VSS.
+       Same command is a common ransomware precursor. -->
+  <rule id="102213" level="12">
+    <if_sid>61603</if_sid>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)(vssadmin(\.exe)?"?\s+(delete\s+shadows|resize\s+shadowstorage)|wmic(\.exe)?"?\s+shadowcopy\s+delete|win32_shadowcopy.*delete|wbadmin(\.exe)?"?\s+delete\s+(catalog|systemstatebackup))</field>
+    <description>L2-02: shadow copy / backup catalog deletion on $(win.system.computer): $(win.eventdata.commandLine) (user $(win.eventdata.user))</description>
+    <mitre>
+      <id>T1490</id>
+    </mitre>
+  </rule>
+
+  <!-- Security telemetry service stopped or disabled from the command line (added after INC-2027-002).
+       The Sysmon 1 event of "sc stop WazuhSvc" may or may not reach the manager before the agent dies;
+       it does reach it when Sysmon itself, or the Sysmon driver, is the target. Keep 102240 as the second net. -->
+  <rule id="102215" level="12">
+    <if_sid>61603</if_sid>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)((\bsc(\.exe)?"?\s+(stop|config|delete)|\bnet1?(\.exe)?"?\s+stop|stop-service|set-service)\b.*\b(wazuhsvc|wazuh|sysmon64|sysmon|sysmondrv)\b|sysmon(64)?(\.exe)?"?\s+-u\b|fltmc(\.exe)?"?\s+unload\s+sysmondrv)</field>
+    <description>L2-02: security telemetry service stopped or changed on $(win.system.computer): $(win.eventdata.commandLine) (user $(win.eventdata.user))</description>
+    <mitre>
+      <id>T1685</id>
+    </mitre>
+  </rule>
+
+  <!-- esentutl copying a locked file through VSS. Classic pattern for copying SAM, SYSTEM or ntds.dit.
+       Some triage scripts and tools use the same technique to collect locked hives (L2-02-Collect-WinTriage.ps1
+       uses a WMI shadow copy and robocopy /B instead, which is just as noisy in VSS events). Announce every
+       collection in the ticket before you start, so the alert it causes is closed as expected. -->
+  <rule id="102214" level="10">
+    <if_sid>61603</if_sid>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)esentutl(\.exe)?"?\s+.*/y\s.*/vss\b</field>
+    <description>L2-02: esentutl copying a locked file through VSS on $(win.system.computer): $(win.eventdata.commandLine) (user $(win.eventdata.user))</description>
+    <mitre>
+      <id>T1003.002</id>
+    </mitre>
+  </rule>
+
+</group>
+
+<!-- ===================== 3. Same anti-forensics, from Security 4688 (hosts without Sysmon) ===================== -->
+<group name="local,l202,windows,windows_security,anti_forensics,">
+
+  <rule id="102220" level="12">
+    <if_sid>60103</if_sid>
+    <field name="win.system.eventID">^4688$</field>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)(fsutil(\.exe)?"?\s+usn\s+deletejournal|wevtutil(\.exe)?"?\s+(cl|clear-log)\b|clear-eventlog\b|vssadmin(\.exe)?"?\s+delete\s+shadows|wmic(\.exe)?"?\s+shadowcopy\s+delete|(\bdel\b|\berase\b|remove-item|\brmdir\b|\brd\b).*\\windows\\prefetch\b)</field>
+    <description>L2-02 (4688): anti-forensic command on $(win.system.computer) by $(win.eventdata.subjectUserName): $(win.eventdata.commandLine)</description>
+    <mitre>
+      <id>T1070</id>
+    </mitre>
+  </rule>
+
+</group>
+
+<!-- ===================== 4. Timestamps and user-activity keys (Sysmon 2 and 12) ===================== -->
+<group name="local,l202,windows,sysmon,anti_forensics,">
+
+  <!-- Creation time of an executable or script changed in a user-writable path. Sysmon 2 also fires for
+       installers and archive tools that restore original times: tune by image, keep the path condition. -->
+  <rule id="102230" level="8">
+    <if_sid>61604</if_sid>
+    <field name="win.eventdata.targetFilename" type="pcre2">(?i)^c:\\(users|programdata|windows\\temp)\\.*\.(exe|dll|ps1|bat|cmd|vbs|js|hta|lnk)$</field>
+    <description>L2-02: creation time changed on $(win.eventdata.targetFilename) by $(win.eventdata.image) (from $(win.eventdata.previousCreationUtcTime) to $(win.eventdata.creationUtcTime))</description>
+    <mitre>
+      <id>T1070.006</id>
+    </mitre>
+  </rule>
+
+  <!-- Deletion of the registry keys that hold user execution and folder history.
+       The <if_sid> uses 61614, whose ID is inferred, not verified (see the header). -->
+  <rule id="102231" level="10">
+    <if_sid>61614</if_sid>
+    <field name="win.eventdata.eventType" type="pcre2">(?i)^Delete(Key|Value)$</field>
+    <field name="win.eventdata.targetObject" type="pcre2">(?i)(\\explorer\\userassist\\|\\shell\\bagmru|\\shell\\bags\\|\\services\\bam\\state\\usersettings\\|\\explorer\\recentdocs|\\explorer\\runmru)</field>
+    <description>L2-02: user-activity registry key deleted ($(win.eventdata.targetObject)) by $(win.eventdata.image)</description>
+    <mitre>
+      <id>T1070</id>
+    </mitre>
+  </rule>
+
+</group>
+
+<!-- ===================== 5. Telemetry loss and borrowed admin credentials (added after INC-2027-002) ===================== -->
+<group name="local,l202,windows,telemetry_loss,">
+
+  <!-- The Wazuh agent was stopped. Built-in 506 ("agent stopped", 0015-ossec_rules.xml) is level 3 and easy to ignore.
+       In INC-2027-002 it was the last event from WS01 before 33 minutes of blindness.
+       506 is taken from community posts that quote 0015-ossec_rules.xml, not from the official docs: open the
+       file on the manager and confirm the ID and its match text before installing (chapter section 10.4).
+       Tune: planned agent upgrades and patch reboots produce the same event. Suppress them by change window,
+       not by lowering this rule. -->
+  <rule id="102240" level="10">
+    <if_sid>506</if_sid>
+    <description>L2-02: Wazuh agent stopped on an endpoint. Telemetry from this host is now missing: open a ticket and check who stopped it.</description>
+    <!-- Parent technique only: the v20.1 sub-technique ID that replaced T1562.001 (Disable or Modify Tools)
+         was not verified for this chapter. -->
+    <mitre>
+      <id>T1685</id>
+    </mitre>
+  </rule>
+
+</group>
+
+<group name="local,l202,windows,windows_security,credential_use,">
+
+  <!-- 4648: a standard user's session used explicit credentials of an admin account (runas, "Run as different user").
+       In INC-2027-002: subject m.ahmadi, target it.admin, process svchost.exe (Secondary Logon).
+       The account list is the lab's; replace it with your admin naming convention or a CDB list.
+       Machine accounts (name$) are excluded. Expect help-desk noise where admins use runas on user machines:
+       that noise is itself a finding (shared admin passwords). Shadowing: if a built-in child of 60103 matches 4648
+       first, add its ID to <if_sid> (test with wazuh-logtest). -->
+  <rule id="102241" level="8">
+    <if_sid>60103</if_sid>
+    <field name="win.system.eventID">^4648$</field>
+    <field name="win.eventdata.targetUserName" type="pcre2">(?i)^(it\.admin|t0\.admin|administrator)$</field>
+    <field name="win.eventdata.subjectUserName" type="pcre2" negate="yes">(?i)^(it\.admin|t0\.admin|administrator|.+\$)$</field>
+    <description>L2-02: $(win.eventdata.subjectUserName) used explicit credentials of $(win.eventdata.targetUserName) on $(win.system.computer) (process $(win.eventdata.processName))</description>
+    <mitre>
+      <id>T1078.002</id>
+    </mitre>
+  </rule>
+
+</group>

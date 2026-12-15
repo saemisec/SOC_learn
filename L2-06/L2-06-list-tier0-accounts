@@ -1,0 +1,3 @@
+t0.admin:Tier 0 daily admin of the lab (L1-03)
+Administrator:built-in domain administrator, emergency only (L1-03)
+svc-sql:Tier 0 by control path: GenericAll over IT-Admins, which is nested into Domain Admins (BASE-03)

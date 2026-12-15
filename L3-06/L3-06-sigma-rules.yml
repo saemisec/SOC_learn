@@ -1,0 +1,103 @@
+# L3-06 : Cyber threat intelligence - Sigma rules derived from VendorX SR-2027-14 (VX-217, DeviceSync)
+# Chapter section 4.3 step 8. Wazuh equivalents: 103631 (rule 1) and 103630 (rule 2) in L3-06-wazuh-rules.xml.
+# Rule 3 covers the Linux gap found in step 5 (Wazuh had no rule for devsync.sh); no Wazuh equivalent yet (action A4).
+# Sigma specification 2.x (as L3-02). ATT&CK v20.1. Not converted or executed by the author: convert with
+# sigma-cli and the L3-02 pipeline, then test with the positive tests of section 4.3 step 8.
+# Tags: Sigma tag names for the v19 tactics (Stealth, Defense Impairment) are not settled (L1-06 10.4);
+# these rules only use persistence, execution and command-and-control.
+
+title: Scheduled Task Repeating Every 10 Minutes As SYSTEM From A User Profile
+id: 6f3c2a91-4d7e-4b8a-9c15-2e7f0a6d3b48
+status: experimental
+description: |
+  Detects creation of a scheduled task that repeats every 10 minutes (PT10M), runs as SYSTEM (S-1-5-18) and
+  executes a file under a user's AppData folder. Shape of DeviceSync 2.1 (\DeviceSyncHealth) and 2.3
+  (\DeviceSyncUpdate) regardless of the task name. Requires Security 4698 (audit "Other Object Access Events").
+references:
+  - L3-06/L3-06-campaign-report-SR-2027-14.md (fictional training report)
+  - L3-04 case T-2141
+author: L3-06 (lab corp.internal)
+date: 2027-07-14
+tags:
+  - attack.persistence
+  - attack.execution
+  - attack.t1053.005
+  - attack.t1036.004
+logsource:
+  product: windows
+  service: security
+detection:
+  selection:
+    EventID: 4698
+    TaskContent|contains|all:
+      - 'PT10M'
+      - 'S-1-5-18'
+      - '\AppData\'
+  condition: selection
+falsepositives:
+  - Per-user updaters installed as SYSTEM tasks from AppData (rare; review and allowlist by task name and signer)
+level: high
+
+---
+title: PowerShell Script Block With DeviceSync User Agent
+id: b82e5d17-90a3-4c6f-8e21-7d4a9f3c0e65
+status: experimental
+description: |
+  Detects a PowerShell script block that sets the user agent string "DeviceSync/<version>" used by the DeviceSync
+  implant 2.3 (Invoke-WebRequest -UserAgent "DeviceSync/2.3 (+health)"). Tool marker: low on the Pyramid of Pain,
+  expect the string to change in later versions. Requires Script Block Logging (4104).
+references:
+  - L3-06/L3-06-campaign-report-SR-2027-14.md (fictional training report)
+author: L3-06 (lab corp.internal)
+date: 2027-07-14
+tags:
+  - attack.execution
+  - attack.command-and-control
+  - attack.t1059.001
+  - attack.t1071.001
+logsource:
+  product: windows
+  category: ps_script
+  definition: 'Requires Script Block Logging'
+detection:
+  selection_ua:
+    ScriptBlockText|contains: 'DeviceSync/'
+  selection_param:
+    ScriptBlockText|contains:
+      - '-UserAgent'
+      - 'UserAgent ='
+      - 'User-Agent'
+  condition: selection_ua and selection_param
+falsepositives:
+  - Unlikely outside this campaign; a legitimate product with the same name would show up in software inventory
+level: high
+
+---
+title: Linux Curl With DeviceSync User Agent
+id: 0d9a7c34-5e12-4f8b-a6d9-3c1e8b2f7a90
+status: experimental
+description: |
+  Detects curl on Linux sending the DeviceSync user agent, as done by ~/.config/devsync/devsync.sh from a per-user
+  crontab (VX-217 Linux variant, L3-04 T-2141 on SRV-LNX01). Needs process creation telemetry on Linux
+  (auditd execve with full arguments, BASE-02), which the lab does not forward as Sigma process_creation yet.
+references:
+  - L3-06/L3-06-campaign-report-SR-2027-14.md (fictional training report)
+  - L3-04 case T-2141
+author: L3-06 (lab corp.internal)
+date: 2027-07-14
+tags:
+  - attack.command-and-control
+  - attack.persistence
+  - attack.t1071.001
+  - attack.t1053.003
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  selection:
+    Image|endswith: '/curl'
+    CommandLine|contains: 'DeviceSync/'
+  condition: selection
+falsepositives:
+  - None expected
+level: high

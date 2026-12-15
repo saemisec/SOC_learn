@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  L1-02 : SIEM and the log pipeline
+  Windows Event Forwarding: source-initiated subscription (LAB exercise, chapter section 3.8).
+
+  Collector in the lab: WS02 (10.10.10.22). In production use a dedicated member server, never a DC
+  and never a user workstation. WS02 is used here only because the standard lab has no spare server.
+
+  On the collector (WS02, elevated cmd or PowerShell):
+    wecutil qc /q
+    wecutil cs C:\Tools\L1-02\L1-02-wef-subscription.xml
+    wecutil gs L1-02-Security-Baseline          (show the subscription)
+    wecutil gr L1-02-Security-Baseline          (runtime status per source computer)
+
+  On the sources (GPO linked to the OU of WS01 and DC01):
+    Computer Configuration > Policies > Administrative Templates > Windows Components > Event Forwarding
+      Configure target Subscription Manager:
+        Server=http://WS02.corp.internal:5985/wsman/SubscriptionManager/WEC,Refresh=60
+    WinRM service running (winrm quickconfig, or the WinRM GPO settings).
+    To forward the Security log: add NETWORK SERVICE to the "Event Log Readers" group on each source
+    (on a DC this is the domain-local Builtin group, so it applies to all DCs).
+
+  The query keeps only the events from the chapter's key event table, so the collector is not flooded.
+  The Wazuh agent on the collector reads the ForwardedEvents channel (L1-02-wazuh-agent-wef-collector.xml).
+-->
+<Subscription xmlns="http://schemas.microsoft.com/2006/03/windows/events/subscription">
+  <SubscriptionId>L1-02-Security-Baseline</SubscriptionId>
+  <SubscriptionType>SourceInitiated</SubscriptionType>
+  <Description>L1-02 lab: key Security, System and Sysmon events from domain computers</Description>
+  <Enabled>true</Enabled>
+  <Uri>http://schemas.microsoft.com/wbem/wsman/1/windows/EventLog</Uri>
+  <ConfigurationMode>Custom</ConfigurationMode>
+  <Delivery Mode="Push">
+    <Batching>
+      <MaxItems>20</MaxItems>
+      <MaxLatencyTime>30000</MaxLatencyTime>
+    </Batching>
+    <PushSettings>
+      <Heartbeat Interval="900000"/>
+    </PushSettings>
+  </Delivery>
+  <Query>
+    <![CDATA[
+<QueryList>
+  <Query Id="0" Path="Security">
+    <Select Path="Security">*[System[(EventID=1102 or EventID=4624 or EventID=4625 or EventID=4648 or EventID=4672 or EventID=4688 or EventID=4697 or EventID=4698 or EventID=4719 or EventID=4720 or EventID=4724 or EventID=4728 or EventID=4732 or EventID=4740 or EventID=4756 or EventID=4768 or EventID=4769 or EventID=4771 or EventID=4776)]]</Select>
+  </Query>
+  <Query Id="1" Path="System">
+    <Select Path="System">*[System[(EventID=7045 or EventID=104 or EventID=6005 or EventID=6006)]]</Select>
+  </Query>
+  <Query Id="2" Path="Microsoft-Windows-Sysmon/Operational">
+    <Select Path="Microsoft-Windows-Sysmon/Operational">*[System[(EventID=1 or EventID=3 or EventID=4 or EventID=11 or EventID=13 or EventID=16)]]</Select>
+  </Query>
+</QueryList>
+    ]]>
+  </Query>
+  <ReadExistingEvents>false</ReadExistingEvents>
+  <TransportName>HTTP</TransportName>
+  <ContentFormat>RenderedText</ContentFormat>
+  <Locale Language="en-US"/>
+  <LogFile>ForwardedEvents</LogFile>
+  <PublisherName>Microsoft-Windows-EventCollector</PublisherName>
+  <AllowedSourceNonDomainComputers></AllowedSourceNonDomainComputers>
+  <!-- Domain Computers (DC) and Network Service (NS) may subscribe -->
+  <AllowedSourceDomainComputers>O:NSG:NSD:(A;;GA;;;DC)(A;;GA;;;NS)</AllowedSourceDomainComputers>
+</Subscription>

@@ -1,0 +1,14 @@
+type,value,context,first_seen_utc,note
+sender_address,billing@corp-internal-billing.com,envelope and header From of the phishing wave,2026-12-10T08:58:00Z,lookalike domain of corp.internal
+sender_display,"Corp Internal | Billing",display name used to impersonate internal billing,2026-12-10T08:58:00Z,display-name spoof paired with external domain
+sending_ip,185.220.101.47,source IP in the first external Received hop,2026-12-10T08:58:00Z,not on any corp.internal range
+url,https://corp-invoice-portal.com/inv/INV-2026-0912,link in the HTML body behind the "View invoice" button,2026-12-10T08:58:00Z,defanged in tickets as hxxps://corp-invoice-portal[.]com
+domain,corp-invoice-portal.com,landing/redirect host for the link,2026-12-10T08:58:00Z,registered 2026-12-07 (3 days before wave)
+domain,cdn-invoices.net,second-stage payload host reached from the HTA,2026-12-10T09:03:00Z,seen only after detonation on WS02
+domain,corp-internal-billing.com,sender domain,2026-12-10T08:58:00Z,homoglyph/lookalike
+attachment_name,Invoice_2026_0912.html,HTML-smuggling attachment,2026-12-10T08:58:00Z,writes an .iso via Blob download
+file_sha256,3f1a9c2e7b4d6a8e0c5f2d1b9a7e4c6d8f0a2b4c6d8e0f2a4b6c8d0e2f4a6b8c,Invoice_2026_0912.html,2026-12-10T08:58:00Z,CONSTRUCTED sample hash for the lab
+file_name,Invoice_2026_0912.iso,container dropped by the HTML,2026-12-10T09:01:00Z,mounts as a new volume, no MotW inside
+file_name,INVOICE.lnk,LNK inside the ISO,2026-12-10T09:02:00Z,points at powershell -w hidden -enc ...
+message_id,<a1b2c3d4e5f6a7b8@corp-internal-billing.com>,SMTP Message-ID of the wave,2026-12-10T08:58:00Z,same across all recipients
+subject,"Overdue invoice INV-2026-0912 - action required",email subject,2026-12-10T08:58:00Z,finance-themed urgency lure

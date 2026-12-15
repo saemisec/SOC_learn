@@ -1,0 +1,196 @@
+<!--
+  L1-08 : L1 triage tickets (T-shoot) - detection and tuning rules from the answer key (chapter section 7.1).
+  ADDITION ("افزوده"): written for this chapter against the Wazuh 4.14 ruleset reference syntax.
+  NOT yet loaded or tested in the lab. Run wazuh-analysisd -t, then test every rule with wazuh-logtest.
+
+  Install (wazuh manager 10.10.10.50, root):
+    cp L1-08-wazuh-rules.xml /var/ossec/etc/rules/
+    mkdir -p /var/ossec/etc/lists/l108
+    cp L1-08-mgmt-hosts.txt /var/ossec/etc/lists/l108/l108-mgmt-hosts
+    chown -R wazuh:wazuh /var/ossec/etc/rules/L1-08-wazuh-rules.xml /var/ossec/etc/lists/l108
+    ossec.conf, inside <ruleset>:   <list>etc/lists/l108/l108-mgmt-hosts</list>
+    /var/ossec/bin/wazuh-analysisd -t && systemctl restart wazuh-manager
+  Confirm: wazuh-analysisd -t prints no error; wazuh-logtest shows the expected rule id for each ticket sample.
+
+  Parents used:
+    Wazuh 4.14 default ruleset : 60104 (Windows audit failure), 60106 (4624 logon success), 60122 (4625 logon failure),
+                                 60204 (multiple logon failures), 61138 (7045 new service), 530/531 (df -P output / 100 %)
+    earlier chapters           : 100307 (BASE-03), 101207/101210 (L1-02), 101700/101705 (L1-07)
+  Shadowing: if wazuh-logtest shows a different final rule (a built-in sibling matched first), add that rule id to
+  <if_sid> as done in L1-02 and L1-07. Children of 101700 compete with L1-07 rule 101701; order of evaluation follows
+  load order (L1-07 file loads before L1-08 file).
+
+  Field names: win.eventdata.* with lower-case first letter (L1-02 convention). Time conditions (<weekday>, <time>)
+  use the manager's local time zone. The lab manager runs in UTC.
+  ATT&CK: v20.1 (TA0005 Stealth, TA0112 Defense Impairment).
+  Rule id range of this chapter: 101800-101899.
+-->
+
+<group name="local,l108,windows,windows_security,">
+
+  <!-- T-1080. Exception for the approved inventory task (CHG-2026-045, owner it.admin, expires 2027-03-18).
+       Only this exact command line, only SYSTEM, only started by Task Scheduler. Kept at level 3 so it stays searchable.
+       The base64 middle is matched by length (424 chars) between the known first 48 and last 12 characters.
+       Stronger: replace [A-Za-z0-9+/]{424} with the exact 484-char string copied from the alert JSON tab. -->
+  <rule id="101800" level="3">
+    <if_sid>101705</if_sid>
+    <field name="win.eventdata.user" type="pcre2">(?i)^NT AUTHORITY\\SYSTEM$</field>
+    <field name="win.eventdata.parentCommandLine" type="pcre2">(?i)^C:\\Windows\\system32\\svchost\.exe -k netsvcs -p -s Schedule$</field>
+    <field name="win.eventdata.commandLine" type="pcre2">^"C:\\Windows\\System32\\WindowsPowerShell\\v1\.0\\powershell\.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand RwBlAHQALQBJAHQAZQBtAFAAcgBvAHAAZQByAHQAeQAgAEgA[A-Za-z0-9+/]{424}dABpAG8AbgA=$</field>
+    <description>L1-08: approved inventory task \CORP-IT\Inventory-Daily on $(win.system.computer) (CHG-2026-045, T-1080)</description>
+    <mitre>
+      <id>T1059.001</id>
+    </mitre>
+  </rule>
+
+  <!-- T-1085. Authorized credentialed scan: svc-vulnscan from SRV-LNX01 in the Sunday window (CHG-2026-031/047).
+       101210 (L1-02) stays; this child lowers only the approved case. -->
+  <rule id="101801" level="3">
+    <if_sid>101210</if_sid>
+    <field name="win.eventdata.targetUserName" type="pcre2">(?i)^svc-vulnscan$</field>
+    <field name="win.eventdata.ipAddress">^10.10.10.30$</field>
+    <weekday>sunday</weekday>
+    <time>05:30 - 06:30</time>
+    <description>L1-08: authorized credentialed scan logon svc-vulnscan from 10.10.10.30 in the Sunday window (CHG-2026-047, T-1085)</description>
+  </rule>
+
+  <!-- T-1085. What 101210 meant to say: a success for the SAME account that just failed, from the same IP. -->
+  <rule id="101802" level="12" timeframe="300">
+    <if_sid>60106</if_sid>
+    <if_matched_sid>60204</if_matched_sid>
+    <field name="win.eventdata.logonType">^(3|10)$</field>
+    <same_field>win.eventdata.ipAddress</same_field>
+    <same_field>win.eventdata.targetUserName</same_field>
+    <description>L1-08: $(win.eventdata.targetUserName) logged on from $(win.eventdata.ipAddress) after failures for the same account</description>
+    <mitre>
+      <id>T1110</id>
+      <id>T1078</id>
+    </mitre>
+  </rule>
+
+  <!-- T-1085. Scanner account used anywhere except SRV-LNX01: it is local admin on every workstation. -->
+  <rule id="101803" level="12">
+    <if_sid>60106</if_sid>
+    <field name="win.eventdata.targetUserName" type="pcre2">(?i)^svc-vulnscan$</field>
+    <field name="win.eventdata.ipAddress" negate="yes">^10.10.10.30$</field>
+    <description>L1-08: scanner account svc-vulnscan logged on from $(win.eventdata.ipAddress), not from 10.10.10.30</description>
+    <mitre>
+      <id>T1078.002</id>
+    </mitre>
+  </rule>
+
+  <!-- T-1085. Scanner account from the right host on the wrong day. Sunday outside 05:30-06:30 is not covered
+       (one weekday tag cannot express it); review that with the weekly scan report. -->
+  <rule id="101806" level="12">
+    <if_sid>60106</if_sid>
+    <field name="win.eventdata.targetUserName" type="pcre2">(?i)^svc-vulnscan$</field>
+    <field name="win.eventdata.ipAddress">^10.10.10.30$</field>
+    <weekday>monday - saturday</weekday>
+    <description>L1-08: scanner account svc-vulnscan logged on outside the Sunday scan day (from 10.10.10.30)</description>
+    <mitre>
+      <id>T1078.002</id>
+    </mitre>
+  </rule>
+
+  <!-- T-1086. svc-backup is used only by the backup job on SRV-LNX01 (L1-01 baseline). -->
+  <rule id="101804" level="10">
+    <if_sid>60106, 60122</if_sid>
+    <field name="win.eventdata.targetUserName" type="pcre2">(?i)^svc-backup$</field>
+    <field name="win.eventdata.ipAddress" type="pcre2" negate="yes">^(10\.10\.10\.30|-|::1|127\.0\.0\.1)$</field>
+    <description>L1-08: svc-backup logon event $(win.system.eventID) from $(win.eventdata.ipAddress), not from SRV-LNX01</description>
+    <mitre>
+      <id>T1078.002</id>
+    </mitre>
+  </rule>
+
+  <!-- T-1089. Honeytoken coverage for failed logons and Kerberos pre-auth failures (100307 covers 4768/4769/4624/4776). -->
+  <rule id="101825" level="14">
+    <if_sid>60104, 60122</if_sid>
+    <field name="win.system.eventID">^4625$|^4771$</field>
+    <field name="win.eventdata.targetUserName" type="pcre2">(?i)^svc-backup-old$</field>
+    <description>L1-08: HONEYTOKEN svc-backup-old failed authentication (event $(win.system.eventID)) from $(win.eventdata.ipAddress). Someone has the AD user list.</description>
+    <mitre>
+      <id>T1087.002</id>
+      <id>T1110.003</id>
+    </mitre>
+  </rule>
+
+</group>
+
+<group name="local,l108,windows,sysmon,">
+
+  <!-- T-1094. Office child whose command line downloads, writes to temp, chains, or hides text behind padding. -->
+  <rule id="101820" level="14">
+    <if_sid>101700</if_sid>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)(\bcurl(\.exe)?\b|\bbitsadmin\b|\bcertutil\b|https?://|%temp%|\\appdata\\local\\temp\\|\s{40,}|\bstart\s+/b\b)</field>
+    <description>L1-08: Office child on $(win.system.computer) downloads, uses temp or hides its command line (check the FULL commandLine in the JSON tab): $(win.eventdata.commandLine)</description>
+    <mitre>
+      <id>T1204.002</id>
+      <id>T1059.003</id>
+      <id>T1105</id>
+    </mitre>
+  </rule>
+
+</group>
+
+<group name="local,l108,windows,windows_system,">
+
+  <!-- T-1091. PsExec service. Limit: PsExec -r renames the service; Sysmon 17/18 pipes on the target are stronger. -->
+  <rule id="101835" level="8">
+    <if_sid>61138</if_sid>
+    <field name="win.eventdata.serviceName" type="pcre2">(?i)^PSEXESVC$</field>
+    <description>L1-08: PsExec service PSEXESVC installed on $(win.system.computer). Find the source host (4624 type 3 at the same second).</description>
+    <mitre>
+      <id>T1569.002</id>
+      <id>T1021.002</id>
+    </mitre>
+  </rule>
+
+</group>
+
+<group name="local,l108,mikrotik,authentication,">
+
+  <!-- T-1090. Router login from any host that is not on the management list (allowlist, not blocklist).
+       101209 (L1-02) only covers 10.10.99.0/24 and missed a rogue host inside the LAN. -->
+  <rule id="101805" level="12">
+    <if_sid>101207</if_sid>
+    <list field="srcip" lookup="not_address_match_key">etc/lists/l108/l108-mgmt-hosts</list>
+    <description>L1-08: MikroTik login success for $(dstuser) from $(srcip), which is NOT a management host</description>
+    <mitre>
+      <id>T1078.001</id>
+      <id>T1021.004</id>
+    </mitre>
+  </rule>
+
+</group>
+
+<group name="local,l108,siem_health,">
+
+  <!-- T-1093. Warn before a log source fills up. Default agent command: df -P every 360 s, one line per event. -->
+  <rule id="101810" level="10" ignore="3600">
+    <if_sid>530</if_sid>
+    <match>ossec: output: 'df -P': </match>
+    <regex type="pcre2">\s9\d%\s</regex>
+    <description>L1-08: partition at 90 % or more on $(agent.name): a full disk stops auditd and silences the source</description>
+  </rule>
+
+  <!-- T-1093. Built-in 531 (100 %) is level 7, below the queue. Raise it for log sources. -->
+  <rule id="101811" level="12" ignore="3600">
+    <if_sid>531</if_sid>
+    <description>L1-08: partition FULL (100 %) on $(agent.name). auditd may be suspended: treat the source as blind until fixed.</description>
+  </rule>
+
+</group>
+
+<!--
+  wazuh-logtest samples (paste one line; Windows samples need log_format eventchannel through the logtest API, see L1-02 3.7.4):
+
+  MikroTik (expect 101207 then 101805 for 10.10.10.213, only 101207 for 10.10.10.30):
+    Dec 22 16:21:10 MikroTik system,info,account user admin logged in from 10.10.10.213 via ssh
+    Dec 22 16:21:10 MikroTik system,info,account user admin logged in from 10.10.10.30 via ssh
+
+  df (expect 531 then 101811):
+    ossec: output: 'df -P': /dev/mapper/ubuntu--vg-ubuntu--lv 48254668 48254648 0 100% /
+  df (expect 101810):
+    ossec: output: 'df -P': /dev/mapper/ubuntu--vg-ubuntu--lv 48254668 44412000 3842668 93% /
+-->

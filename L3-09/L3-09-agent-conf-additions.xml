@@ -1,0 +1,40 @@
+<!--
+  L3-09 : Leading a major incident
+  agent.conf additions for the ransomware detections of L3-09-wazuh-rules.xml (rules 103902-103904).
+
+  Where : Wazuh manager (10.10.10.50), root.
+          Block 1 -> /var/ossec/etc/shared/domain_controllers/agent.conf   (DC01: Finance$, Payroll$, Backup$ and the seed)
+          Block 2 -> /var/ossec/etc/shared/windows/agent.conf               (optional: the seed folder on WS01/WS02)
+  How   : append the block inside the file, then
+            /var/ossec/bin/verify-agent-conf -f /var/ossec/etc/shared/domain_controllers/agent.conf
+          (same validation habit as L1-03-wazuh-groups.sh). Agents pull the file within minutes; check on DC01:
+            Select-String -Path 'C:\Program Files (x86)\ossec-agent\ossec.log' -Pattern 'realtime|C:\\Shares|C:\\L309Lab'
+
+  Assumptions (state them in the as-built when you apply this):
+    C:\Shares          physical root of \\DC01\Finance$, \\DC01\Payroll$ and \\DC01\Backup$ (L1-01, L1-07, L1-08 use these
+                       share names; the physical path was never fixed in earlier chapters: check with Get-SmbShare on DC01)
+    C:\L309Lab         folder created and removed by L3-09-Invoke-TtxSeed.ps1. Nothing else lives there.
+
+  Cost: realtime FIM keeps a watch on every directory of the tree. On a real file server with millions of files,
+  realtime FIM on the whole share is too expensive: monitor a few canary folders instead (chapter section 3.2,
+  "canary folders"), or rely on Sysmon 11/23 and the file server's own audit (4663) with a SACL on canary files only.
+  report_changes is OFF on purpose: it would copy file content (finance and payroll data) to the agent's diff
+  folder and into alerts. Sensitive data.
+-->
+
+<!-- Block 1 : group domain_controllers -->
+<agent_config>
+  <syscheck>
+    <directories realtime="yes" check_all="yes" report_changes="no">C:\Shares</directories>
+    <directories realtime="yes" check_all="yes" report_changes="no">C:\L309Lab</directories>
+    <!-- Wazuh FIM limits the number of realtime-watched directories per agent (default 256 in 4.x; verify, 10.4).
+         A large share tree may exceed it; the agent then logs a warning and falls back to scheduled scans. -->
+  </syscheck>
+</agent_config>
+
+<!-- Block 2 : group windows (optional, only if you run the seed on WS01/WS02 too) -->
+<agent_config>
+  <syscheck>
+    <directories realtime="yes" check_all="yes" report_changes="no">C:\L309Lab</directories>
+  </syscheck>
+</agent_config>

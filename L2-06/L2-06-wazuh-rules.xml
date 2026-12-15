@@ -1,0 +1,509 @@
+<!--
+  L2-06 : Detecting attacks on Active Directory
+  Custom Wazuh rules that extend BASE-03 (100300-100307) and close the detection gaps of INC-2027-006
+  (recommendation R-05 of L2-10: custom privileged groups, service installation on a DC, use of a service
+  account from an undocumented source; R-07: LSASS access on the DC).
+
+  Rule ID range used by L2-06: 102600-102699.
+  (BASE-03: 100300-100349, L1-07: 101700-101799, L2-01: 102100-102199, L2-05: 102500-102599.)
+
+  Install on the Wazuh manager (10.10.10.50), root:
+    mkdir -p /var/ossec/etc/lists/l206
+    cp L2-06-list-priv-groups          /var/ossec/etc/lists/l206/l206-priv-groups
+    cp L2-06-list-service-accounts     /var/ossec/etc/lists/l206/l206-service-accounts
+    cp L2-06-list-service-sources      /var/ossec/etc/lists/l206/l206-service-sources
+    cp L2-06-list-tier0-accounts       /var/ossec/etc/lists/l206/l206-tier0-accounts
+    chown -R wazuh:wazuh /var/ossec/etc/lists/l206
+    # inside the EXISTING <ruleset> block of /var/ossec/etc/ossec.conf (same method as L1-06 and L2-01):
+    #   <list>etc/lists/l206/l206-priv-groups</list>
+    #   <list>etc/lists/l206/l206-service-accounts</list>
+    #   <list>etc/lists/l206/l206-service-sources</list>
+    #   <list>etc/lists/l206/l206-tier0-accounts</list>
+    cp L2-06-wazuh-rules.xml /var/ossec/etc/rules/
+    chown wazuh:wazuh /var/ossec/etc/rules/L2-06-wazuh-rules.xml && chmod 660 /var/ossec/etc/rules/L2-06-wazuh-rules.xml
+    /var/ossec/bin/wazuh-analysisd -t && systemctl restart wazuh-manager
+
+  Dependencies:
+    - BASE-03 rules (100300-100307) and DC audit policy (BASE-03-Set-DCAuditPolicy.ps1).
+    - L2-06-Set-L206AuditAdditions.ps1 on DC01 (4697, 4698, 4688 with command line).
+    - L1-07 rules: 102661 uses 101723 as a parent (see the shadowing note). If L1-07 is not installed,
+      remove 101723 from that <if_sid>, otherwise analysisd refuses to load the file.
+    - L2-06-wazuh-agent-dc.xml in the domain_controllers group (Security XPath fix + SYSVOL FIM).
+    - L2-06-sysmon-lsass-fragment.xml merged into sysmonconfig.xml (rules 102622/102623).
+
+  Built-in parents (Wazuh 4.14.11 ruleset, same as earlier chapters; re-check after every upgrade):
+    60103 / 60104                        Security audit success / failure (generic parents, as BASE-03 and L2-01)
+    60141, 60144, 60151                  4728 / 4732 / 4756 member added (as BASE-03 100304)
+    authentication_success group         4624 rules (as L2-01 102100)
+    61138                                System 7045 new service (as L1-07 101723)
+    61100                                generic System-channel event. INFERRED (L1-07 says 61138 is its child);
+                                         used by 102614 and 102619
+    If 102666 (4697) never fires in logtest, look for a built-in 4697 child of 60103 and add its ID.
+    61603, 61618                         Sysmon 1 (as L1-02 .. L1-07)
+    61612                                Sysmon 10 ProcessAccess. INFERRED, not verified (same note as L2-03)
+    550, 554                             FIM: checksum changed, file added
+  Shadowing (L1-02 section 2.6): a built-in sibling that matches first hides a custom rule. Candidates we
+  could not rule out: built-in children of 60104 for 4771/4776, of 60103 for 4672/4738/5136. Test every
+  sample with the logtest API (log_format eventchannel, L1-02 section 3.7.4). If the final rule is a
+  built-in one, add its ID to <if_sid>.
+
+  Field names: win.eventdata.* with lower-case first letter (L1-02). 4662/5136 fields: objectDN,
+  objectClass, attributeLDAPDisplayName, attributeValue, operationType (%%14674 = Value Added,
+  %%14675 = Value Deleted). Raw values like "0x0" and "0xc000006a": always (?i).
+
+  ATT&CK version for <mitre>: v20.1. NOT TESTED on a live manager; the first lab run is the test
+  (chapter section 10, uncertain details). Positive tests: L2-06-sample-events.jsonl + L2-06-test-rules.sh.
+
+  Rule map (chapter L2-06 section 3 and 7):
+    102600-102605  spraying and enumeration      102610-102619  Kerberoasting, AS-REP, forged tickets, RC4
+    102620-102623  pass-the-hash, LSASS           102630         DCSync backdoor (ACL)
+    102640-102642  AdminSDHolder                  102650-102653  GPO abuse
+    102660-102666  INC-2027-006 / R-05: custom privileged groups, services on the DC, service-account use
+-->
+
+<!-- ============================ Password spraying and user enumeration ============================ -->
+<group name="local,l206,windows,active_directory,password_spray,">
+
+  <!-- 4771, Failure Code 0x18 (KDC_ERR_PREAUTH_FAILED): wrong password over Kerberos. Building block. -->
+  <rule id="102600" level="3">
+    <if_sid>60104</if_sid>
+    <field name="win.system.eventID">^4771$</field>
+    <field name="win.eventdata.status" type="pcre2">(?i)^0x18$</field>
+    <field name="win.eventdata.targetUserName" type="pcre2" negate="yes">\$$</field>
+    <description>L2-06: Kerberos pre-auth failed (wrong password) for $(win.eventdata.targetUserName) from $(win.eventdata.ipAddress)</description>
+    <mitre>
+      <id>T1110</id>
+    </mitre>
+  </rule>
+
+  <!-- Spray shape: one source, many DIFFERENT accounts, wrong password, short window.
+       BASE-04 and L1-02 101210 look at failures PER ACCOUNT; a spray has about one failure per account. -->
+  <rule id="102601" level="10" frequency="10" timeframe="300">
+    <if_matched_sid>102600</if_matched_sid>
+    <same_field>win.eventdata.ipAddress</same_field>
+    <different_field>win.eventdata.targetUserName</different_field>
+    <description>L2-06: Kerberos password spray: 10+ different accounts failed pre-auth from $(win.eventdata.ipAddress) in 5 min</description>
+    <mitre>
+      <id>T1110.003</id>
+    </mitre>
+  </rule>
+
+  <!-- 4776 with 0xC000006A: wrong password over NTLM, validated by the DC. Building block. -->
+  <rule id="102602" level="3">
+    <if_sid>60104</if_sid>
+    <field name="win.system.eventID">^4776$</field>
+    <field name="win.eventdata.status" type="pcre2">(?i)^0xc000006a$</field>
+    <description>L2-06: NTLM wrong password for $(win.eventdata.targetUserName) from workstation $(win.eventdata.workstation)</description>
+    <mitre>
+      <id>T1110</id>
+    </mitre>
+  </rule>
+
+  <!-- NTLM spray seen on the DC. The grouping key is the Workstation name the CLIENT sends (spoofable,
+       sometimes empty). The IP is not in 4776; take it from 4625 on the target host. -->
+  <rule id="102603" level="10" frequency="10" timeframe="300">
+    <if_matched_sid>102602</if_matched_sid>
+    <same_field>win.eventdata.workstation</same_field>
+    <different_field>win.eventdata.targetUserName</different_field>
+    <description>L2-06: NTLM password spray: 10+ different accounts with wrong password from workstation name $(win.eventdata.workstation) in 5 min</description>
+    <mitre>
+      <id>T1110.003</id>
+    </mitre>
+  </rule>
+
+  <!-- 4768 failure 0x6 (KDC_ERR_C_PRINCIPAL_UNKNOWN): the name does not exist. Building block. -->
+  <rule id="102604" level="3">
+    <if_sid>60104</if_sid>
+    <field name="win.system.eventID">^4768$</field>
+    <field name="win.eventdata.status" type="pcre2">(?i)^0x6$</field>
+    <description>L2-06: TGT requested for unknown account $(win.eventdata.targetUserName) from $(win.eventdata.ipAddress)</description>
+    <mitre>
+      <id>T1087.002</id>
+    </mitre>
+  </rule>
+
+  <!-- Kerberos user enumeration: many unknown names from one source. -->
+  <rule id="102605" level="8" frequency="10" timeframe="120">
+    <if_matched_sid>102604</if_matched_sid>
+    <same_field>win.eventdata.ipAddress</same_field>
+    <different_field>win.eventdata.targetUserName</different_field>
+    <description>L2-06: Kerberos user enumeration: 10+ unknown account names from $(win.eventdata.ipAddress) in 2 min</description>
+    <mitre>
+      <id>T1087.002</id>
+    </mitre>
+  </rule>
+
+</group>
+
+<!-- ============================ Kerberoasting and AS-REP roasting ============================ -->
+<group name="local,l206,windows,active_directory,kerberos,">
+
+  <!-- AES-only domain (after the 2026 RC4 changes): a tool that forces RC4 gets 4769 failure 0xE
+       (KDC_ERR_ETYPE_NOTSUPP) instead of a 0x17 ticket. -->
+  <rule id="102610" level="10">
+    <if_sid>60104</if_sid>
+    <field name="win.system.eventID">^4769$</field>
+    <field name="win.eventdata.status" type="pcre2">(?i)^0xe$</field>
+    <field name="win.eventdata.serviceName" type="pcre2" negate="yes">\$$</field>
+    <description>L2-06: service ticket refused, encryption type not supported (RC4 forced?) for SPN account $(win.eventdata.serviceName), requested by $(win.eventdata.targetUserName) from $(win.eventdata.ipAddress)</description>
+    <mitre>
+      <id>T1558.003</id>
+    </mitre>
+  </rule>
+
+  <!-- Any successful Kerberos ticket request from a segment that should never authenticate to the DC.
+       Lab: 10.10.99.0/24. At a client: put their untrusted segments here. Would have fired at 09:12:40
+       in INC-2027-006 (4768 for m.ahmadi), 4 s before 100300. -->
+  <rule id="102611" level="10">
+    <if_sid>60103</if_sid>
+    <field name="win.system.eventID">^4768$|^4769$</field>
+    <field name="win.eventdata.ipAddress" type="pcre2">^(::ffff:)?10\.10\.99\.\d{1,3}$</field>
+    <description>L2-06: Kerberos ticket (event $(win.system.eventID)) issued to $(win.eventdata.targetUserName) for a client in an untrusted segment $(win.eventdata.ipAddress)</description>
+    <mitre>
+      <id>T1078.002</id>
+    </mitre>
+  </rule>
+
+  <!-- 5136: servicePrincipalName value ADDED on a user object. Targeted Kerberoasting (write an SPN with
+       GenericWrite, roast, remove), or a normal admin change. Context decides. -->
+  <rule id="102612" level="12">
+    <if_sid>60103</if_sid>
+    <field name="win.system.eventID">^5136$</field>
+    <field name="win.eventdata.objectClass" type="pcre2">(?i)^user$</field>
+    <field name="win.eventdata.attributeLDAPDisplayName" type="pcre2">(?i)^servicePrincipalName$</field>
+    <field name="win.eventdata.operationType" type="pcre2">%%14674</field>
+    <description>L2-06: SPN $(win.eventdata.attributeValue) added to user $(win.eventdata.objectDN) by $(win.eventdata.subjectUserName)</description>
+    <mitre>
+      <id>T1558.003</id>
+      <id>T1098</id>
+    </mitre>
+  </rule>
+
+  <!-- 4769 failure 0x1F (KRB_AP_ERR_BAD_INTEGRITY): the TGT presented could not be decrypted/verified with the
+       current or previous krbtgt key. After a double krbtgt reset this is the classic trace of a forged (golden)
+       or stale TGT still being replayed. Also seen briefly after a reset in multi-DC replication lag. -->
+  <rule id="102613" level="10">
+    <if_sid>60104</if_sid>
+    <field name="win.system.eventID">^4769$|^4768$</field>
+    <field name="win.eventdata.status" type="pcre2">(?i)^0x1f$</field>
+    <description>L2-06: Kerberos ticket integrity failure (0x1F) for $(win.eventdata.targetUserName) from $(win.eventdata.ipAddress): forged or stale TGT?</description>
+    <mitre>
+      <id>T1558.001</id>
+    </mitre>
+  </rule>
+
+  <!-- System log, KDC RC4 audit events 201-209 (CVE-2026-20833 changes, KB5073381). They say: "a ticket or session
+       key needed RC4 because the account or the client offers no AES". Parent 61100 (generic System event) is
+       INFERRED from L1-07 (61138 is its child); provider name match is not verified on 4.14.11. -->
+  <rule id="102614" level="5">
+    <if_sid>61100</if_sid>
+    <field name="win.system.providerName" type="pcre2">(?i)Kerberos-Key-Distribution-Center|KDCSVC</field>
+    <field name="win.system.eventID">^20[1-9]$</field>
+    <description>L2-06: KDC RC4 usage audit event $(win.system.eventID) on $(win.system.computer): an account or client still depends on RC4</description>
+    <mitre>
+      <id>T1558.003</id>
+    </mitre>
+  </rule>
+
+  <!-- KDC System events about the PAC requestor (KB5008380 hardening): 37 = ticket without requestor (old PAC),
+       38 = requestor mismatch. A TGT whose PAC does not match its requestor is a forged-ticket indicator.
+       Event IDs from a vendor write-up (Varonis), NOT from a Microsoft page: verify (section 10). -->
+  <rule id="102619" level="12">
+    <if_sid>61100</if_sid>
+    <field name="win.system.providerName" type="pcre2">(?i)Kerberos-Key-Distribution-Center|KDCSVC</field>
+    <field name="win.system.eventID">^37$|^38$</field>
+    <description>L2-06: KDC PAC requestor check failed (event $(win.system.eventID)) on $(win.system.computer): possible forged TGT</description>
+    <mitre>
+      <id>T1558.001</id>
+    </mitre>
+  </rule>
+
+  <!-- krbtgt password set or reset (4724) or changed (4723). Expected only during a planned double reset.
+       Context for golden-ticket response; an unplanned one is a red flag (attacker covering or breaking tickets). -->
+  <rule id="102618" level="8">
+    <if_sid>60103</if_sid>
+    <field name="win.system.eventID">^4724$|^4723$</field>
+    <field name="win.eventdata.targetUserName" type="pcre2">(?i)^krbtgt$</field>
+    <description>L2-06: krbtgt password reset by $(win.eventdata.subjectUserName) on $(win.system.computer). Planned? Check the change calendar</description>
+    <mitre>
+      <id>T1098</id>
+    </mitre>
+  </rule>
+
+  <!-- AS-REP roasting with any encryption type. BASE-03 100301 (loaded first) takes the RC4 cases;
+       this one catches AES AS-REPs, which are still crackable, only slower. -->
+  <rule id="102615" level="10">
+    <if_sid>60103</if_sid>
+    <field name="win.system.eventID">^4768$</field>
+    <field name="win.eventdata.preAuthType">^0$</field>
+    <field name="win.eventdata.targetUserName" type="pcre2" negate="yes">\$$</field>
+    <description>L2-06: TGT issued WITHOUT pre-authentication for $(win.eventdata.targetUserName) (etype $(win.eventdata.ticketEncryptionType)) to $(win.eventdata.ipAddress)</description>
+    <mitre>
+      <id>T1558.004</id>
+    </mitre>
+  </rule>
+
+  <!-- 4738 where "Don't Require Preauth" was switched on: targeted AS-REP roasting prepares its victim this way.
+       The raw value may be the text or a %% message code; the code below is NOT verified (section 10). -->
+  <rule id="102616" level="12">
+    <if_sid>60103</if_sid>
+    <field name="win.system.eventID">^4738$</field>
+    <field name="win.eventdata.userAccountControl" type="pcre2">(?i)Don't Require Preauth' - Enabled|%%2096</field>
+    <description>L2-06: Kerberos pre-authentication DISABLED on $(win.eventdata.targetUserName) by $(win.eventdata.subjectUserName)</description>
+    <mitre>
+      <id>T1558.004</id>
+      <id>T1098</id>
+    </mitre>
+  </rule>
+
+</group>
+
+<!-- ============================ Pass-the-hash and LSASS ============================ -->
+<group name="local,l206,windows,active_directory,credential_use,">
+
+  <!-- Source host: logon type 9 (NewCredentials) through seclogo with Negotiate. Produced by runas /netonly
+       AND by pass-the-hash / overpass-the-hash tools that start a process with injected credentials. -->
+  <rule id="102620" level="10">
+    <if_group>authentication_success</if_group>
+    <field name="win.system.eventID">^4624$</field>
+    <field name="win.eventdata.logonType">^9$</field>
+    <field name="win.eventdata.logonProcessName" type="pcre2">(?i)^seclogo</field>
+    <description>L2-06: NewCredentials logon (type 9, seclogo) on $(win.system.computer) by $(win.eventdata.subjectUserName) as $(win.eventdata.targetOutboundUserName): runas /netonly or pass-the-hash</description>
+    <mitre>
+      <id>T1550.002</id>
+    </mitre>
+  </rule>
+
+  <!-- Target host: a Tier 0 account logs on over the network with NTLM. Tier 0 accounts should use Kerberos,
+       and should not log on to Tier 1/2 hosts at all. -->
+  <rule id="102621" level="12">
+    <if_group>authentication_success</if_group>
+    <field name="win.system.eventID">^4624$</field>
+    <field name="win.eventdata.logonType">^3$</field>
+    <field name="win.eventdata.authenticationPackageName" type="pcre2">(?i)^NTLM$</field>
+    <list field="win.eventdata.targetUserName" lookup="match_key">etc/lists/l206/l206-tier0-accounts</list>
+    <description>L2-06: Tier 0 account $(win.eventdata.targetUserName) NTLM network logon to $(win.system.computer) from $(win.eventdata.ipAddress) (workstation $(win.eventdata.workstationName))</description>
+    <mitre>
+      <id>T1550.002</id>
+      <id>T1078.002</id>
+    </mitre>
+  </rule>
+
+  <!-- Sysmon 10: handle to lsass.exe with an access mask used by credential dumpers. R-07 of INC-2027-006.
+       Needs L2-06-sysmon-lsass-fragment.xml. 61612 is INFERRED. -->
+  <rule id="102622" level="12">
+    <if_sid>61612</if_sid>
+    <field name="win.eventdata.targetImage" type="pcre2">(?i)\\lsass\.exe$</field>
+    <field name="win.eventdata.grantedAccess" type="pcre2">(?i)^0x(1010|1410|1438|143a|1fffff|1f3fff|1f1fff|40)$</field>
+    <field name="win.eventdata.sourceImage" type="pcre2" negate="yes">(?i)\\(MsMpEng|wininit|csrss|wmiprvse|lsm|Sysmon64|Sysmon|wazuh-agent|svchost)\.exe$</field>
+    <description>L2-06: $(win.eventdata.sourceImage) opened lsass.exe with access $(win.eventdata.grantedAccess) on $(win.system.computer)</description>
+    <mitre>
+      <id>T1003.001</id>
+    </mitre>
+  </rule>
+
+  <!-- Same on a domain controller: every hash of the domain users that logged on to it is in there. -->
+  <rule id="102623" level="14">
+    <if_sid>102622</if_sid>
+    <field name="win.system.computer" type="pcre2">(?i)^dc\d+(\.|$)</field>
+    <description>L2-06: LSASS access on DOMAIN CONTROLLER $(win.system.computer) by $(win.eventdata.sourceImage) ($(win.eventdata.grantedAccess))</description>
+    <mitre>
+      <id>T1003.001</id>
+    </mitre>
+  </rule>
+
+</group>
+
+<!-- ============================ DCSync persistence, AdminSDHolder, GPO ============================ -->
+<group name="local,l206,windows,active_directory,ad_changes,">
+
+  <!-- 5136 on the domain head: the security descriptor now contains a replication right GUID. Somebody
+       granted DCSync rights (persistence that survives password resets). Also fires for legit Entra Connect
+       or new DC setup: confirm the trustee SID in attributeValue. -->
+  <rule id="102630" level="14">
+    <if_sid>60103</if_sid>
+    <field name="win.system.eventID">^5136$</field>
+    <field name="win.eventdata.objectClass" type="pcre2">(?i)^domainDNS$</field>
+    <field name="win.eventdata.attributeLDAPDisplayName" type="pcre2">(?i)^nTSecurityDescriptor$</field>
+    <field name="win.eventdata.attributeValue" type="pcre2">(?i)1131f6aa-9c07-11d1-f79f-00c04fc2dcd2|1131f6ad-9c07-11d1-f79f-00c04fc2dcd2|89e95b76-444d-4c62-991a-0facbeda640c</field>
+    <description>L2-06: ACL of domain head $(win.eventdata.objectDN) changed by $(win.eventdata.subjectUserName) and contains replication rights (possible DCSync backdoor)</description>
+    <mitre>
+      <id>T1222.001</id>
+      <id>T1003.006</id>
+    </mitre>
+  </rule>
+
+  <!-- AdminSDHolder: its ACL is copied by SDProp (default every 60 min) onto every protected account and group.
+       Any change of its nTSecurityDescriptor is rare and high value. -->
+  <rule id="102640" level="14">
+    <if_sid>60103</if_sid>
+    <field name="win.system.eventID">^5136$</field>
+    <field name="win.eventdata.objectDN" type="pcre2">(?i)^CN=AdminSDHolder,CN=System,</field>
+    <field name="win.eventdata.attributeLDAPDisplayName" type="pcre2">(?i)^nTSecurityDescriptor$</field>
+    <description>L2-06: AdminSDHolder ACL changed by $(win.eventdata.subjectUserName) (operation $(win.eventdata.operationType)). Propagates to all protected objects within about 60 min</description>
+    <mitre>
+      <id>T1098</id>
+      <id>T1222.001</id>
+    </mitre>
+  </rule>
+
+  <!-- dSHeuristics controls, among other things, which operator groups SDProp excludes. Rarely changed. -->
+  <rule id="102641" level="12">
+    <if_sid>60103</if_sid>
+    <field name="win.system.eventID">^5136$</field>
+    <field name="win.eventdata.attributeLDAPDisplayName" type="pcre2">(?i)^dSHeuristics$</field>
+    <description>L2-06: dSHeuristics changed on $(win.eventdata.objectDN) by $(win.eventdata.subjectUserName) to $(win.eventdata.attributeValue)</description>
+    <mitre>
+      <id>T1098</id>
+    </mitre>
+  </rule>
+
+  <!-- 4780: SDProp set the ACL on members of protected groups. Context only: normal after every change of
+       protected-group membership. Useful to time when an AdminSDHolder backdoor landed. -->
+  <rule id="102642" level="3">
+    <if_sid>60103</if_sid>
+    <field name="win.system.eventID">^4780$</field>
+    <description>L2-06: SDProp applied the AdminSDHolder ACL to $(win.eventdata.targetUserName) on $(win.system.computer)</description>
+  </rule>
+
+  <!-- Any change on a GPO object in AD (groupPolicyContainer). Building block: admins do this every week. -->
+  <rule id="102650" level="6">
+    <if_sid>60103</if_sid>
+    <field name="win.system.eventID">^5136$</field>
+    <field name="win.eventdata.objectClass" type="pcre2">(?i)^groupPolicyContainer$</field>
+    <description>L2-06: GPO $(win.eventdata.objectDN) changed by $(win.eventdata.subjectUserName): $(win.eventdata.attributeLDAPDisplayName)</description>
+    <mitre>
+      <id>T1484.001</id>
+    </mitre>
+  </rule>
+
+  <!-- The GPO now carries Group Policy Preferences Scheduled Tasks (client-side extension GUID below,
+       NOT verified against Microsoft docs, section 10). Classic GPO abuse: immediate task on every host
+       in the linked OU. -->
+  <rule id="102651" level="12">
+    <if_sid>102650</if_sid>
+    <field name="win.eventdata.attributeLDAPDisplayName" type="pcre2">(?i)^gPC(Machine|User)ExtensionNames$</field>
+    <field name="win.eventdata.attributeValue" type="pcre2">(?i)AADCED64-746C-4633-A97C-D61349046527</field>
+    <description>L2-06: GPO $(win.eventdata.objectDN) now contains scheduled-task preferences (changed by $(win.eventdata.subjectUserName))</description>
+    <mitre>
+      <id>T1484.001</id>
+      <id>T1053.005</id>
+    </mitre>
+  </rule>
+
+  <!-- gPLink written on an OU, the domain or a site: a GPO was linked or unlinked. -->
+  <rule id="102652" level="10">
+    <if_sid>60103</if_sid>
+    <field name="win.system.eventID">^5136$</field>
+    <field name="win.eventdata.attributeLDAPDisplayName" type="pcre2">(?i)^gPLink$</field>
+    <description>L2-06: GPO link changed on $(win.eventdata.objectDN) by $(win.eventdata.subjectUserName): $(win.eventdata.attributeValue)</description>
+    <mitre>
+      <id>T1484.001</id>
+    </mitre>
+  </rule>
+
+  <!-- FIM on DC01 SYSVOL (L2-06-wazuh-agent-dc.xml): a GPO file that runs code or changes local groups was
+       added or modified. The 5136 says "the GPO changed"; this says WHAT changed. -->
+  <rule id="102653" level="12">
+    <if_sid>550, 554</if_sid>
+    <field name="file" type="pcre2">(?i)\\sysvol\\[^\\]+\\policies\\\{[0-9a-f-]+\}\\(machine|user)\\(preferences\\(scheduledtasks\\scheduledtasks|groups\\groups)\.xml|scripts\\(scripts|psscripts)\.ini|microsoft\\windows nt\\secedit\\gpttmpl\.inf)$</field>
+    <description>L2-06: GPO file changed in SYSVOL on $(agent.name): $(file)</description>
+    <mitre>
+      <id>T1484.001</id>
+    </mitre>
+  </rule>
+
+</group>
+
+<!-- ============================ R-05 of INC-2027-006 : privilege use and lateral movement to the DC ============================ -->
+<group name="local,l206,windows,active_directory,lateral_movement,">
+
+  <!-- Member added to a CUSTOM group that has a path to Domain Admins. BASE-03 100304 only knows built-in RIDs;
+       IT-Admins was invisible to it (INC-2027-006, A8). The list is produced by L2-06-Get-ADAttackSurface.ps1. -->
+  <rule id="102660" level="14">
+    <if_sid>60141, 60144, 60151</if_sid>
+    <list field="win.eventdata.targetUserName" lookup="match_key">etc/lists/l206/l206-priv-groups</list>
+    <description>L2-06: member $(win.eventdata.memberSid) added to privileged custom group $(win.eventdata.targetUserName) by $(win.eventdata.subjectUserName) (logon ID $(win.eventdata.subjectLogonId))</description>
+    <mitre>
+      <id>T1098.007</id>
+    </mitre>
+  </rule>
+
+  <!-- New service on a domain controller. 101723 (L1-07) is a child of 61138 and would shadow a plain sibling,
+       so this rule hangs off both. Expected FPs: agent and Sysmon upgrades, patching tools: they have stable
+       names and paths and are excluded at triage, not here. -->
+  <rule id="102661" level="13">
+    <if_sid>61138, 101723</if_sid>
+    <field name="win.system.computer" type="pcre2">(?i)^dc\d+(\.|$)</field>
+    <description>L2-06: service $(win.eventdata.serviceName) installed on DOMAIN CONTROLLER $(win.system.computer): $(win.eventdata.imagePath)</description>
+    <mitre>
+      <id>T1543.003</id>
+      <id>T1569.002</id>
+    </mitre>
+  </rule>
+
+  <!-- The INC-2027-006 shape: a service whose "binary" is a shell one-liner that echoes a command and writes the
+       output to a local admin share. That is remote command execution over the Service Control Manager. -->
+  <rule id="102662" level="15">
+    <if_sid>102661</if_sid>
+    <field name="win.eventdata.imagePath" type="pcre2">(?i)(%comspec%|cmd(\.exe)?)\s+/q\s+/c\s+echo\b|\\\\127\.0\.0\.1\\[a-z]\$\\</field>
+    <description>L2-06: REMOTE COMMAND SERVICE on DC $(win.system.computer): $(win.eventdata.serviceName) = $(win.eventdata.imagePath)</description>
+    <mitre>
+      <id>T1569.002</id>
+      <id>T1021.002</id>
+    </mitre>
+  </rule>
+
+  <!-- Same signal from the Security log: 4697 "A service was installed in the system" (subcategory Security
+       System Extension, enabled by L2-06-Set-L206AuditAdditions.ps1). Survives a stopped System-log collection and
+       carries the SubjectUserName / SubjectLogonId that 7045 does not have. -->
+  <rule id="102666" level="13">
+    <if_sid>60103</if_sid>
+    <field name="win.system.eventID">^4697$</field>
+    <field name="win.system.computer" type="pcre2">(?i)^dc\d+(\.|$)</field>
+    <description>L2-06: service $(win.eventdata.serviceName) installed on DC $(win.system.computer) by $(win.eventdata.subjectUserName) (logon ID $(win.eventdata.subjectLogonId)): $(win.eventdata.serviceFileName)</description>
+    <mitre>
+      <id>T1543.003</id>
+      <id>T1569.002</id>
+    </mitre>
+  </rule>
+
+  <!-- Sysmon 1 on a DC: cmd.exe started directly by services.exe. Real services are not cmd.exe. -->
+  <rule id="102663" level="13">
+    <if_sid>61603, 61618</if_sid>
+    <field name="win.system.computer" type="pcre2">(?i)^dc\d+(\.|$)</field>
+    <field name="win.eventdata.parentImage" type="pcre2">(?i)\\services\.exe$</field>
+    <field name="win.eventdata.image" type="pcre2">(?i)\\(cmd|powershell|pwsh)\.exe$</field>
+    <description>L2-06: services.exe started $(win.eventdata.image) on DC $(win.system.computer): $(win.eventdata.commandLine)</description>
+    <mitre>
+      <id>T1569.002</id>
+    </mitre>
+  </rule>
+
+  <!-- A known service account logs on over the network from a source that is not documented for it.
+       svc-sql had NO documented source (orphaned), so every use alerts. l206-service-sources is an address list. -->
+  <rule id="102664" level="12">
+    <if_group>authentication_success</if_group>
+    <field name="win.system.eventID">^4624$</field>
+    <field name="win.eventdata.logonType">^3$</field>
+    <list field="win.eventdata.targetUserName" lookup="match_key">etc/lists/l206/l206-service-accounts</list>
+    <list field="win.eventdata.ipAddress" lookup="not_address_match_key">etc/lists/l206/l206-service-sources</list>
+    <description>L2-06: service account $(win.eventdata.targetUserName) logged on to $(win.system.computer) from undocumented source $(win.eventdata.ipAddress) (logon ID $(win.eventdata.targetLogonId))</description>
+    <mitre>
+      <id>T1078.002</id>
+    </mitre>
+  </rule>
+
+  <!-- 4672 on a DC for a service account: it logged on WITH admin privileges on the DC. -->
+  <rule id="102665" level="12">
+    <if_sid>60103</if_sid>
+    <field name="win.system.eventID">^4672$</field>
+    <field name="win.system.computer" type="pcre2">(?i)^dc\d+(\.|$)</field>
+    <list field="win.eventdata.subjectUserName" lookup="match_key">etc/lists/l206/l206-service-accounts</list>
+    <description>L2-06: service account $(win.eventdata.subjectUserName) received special privileges on DC $(win.system.computer) (logon ID $(win.eventdata.subjectLogonId))</description>
+    <mitre>
+      <id>T1078.002</id>
+    </mitre>
+  </rule>
+
+</group>

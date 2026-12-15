@@ -1,0 +1,27 @@
+{
+  "policy": {
+    "description": "L3-01 lab: wazuh-archives-* (raw events for hunting) kept 21 days, then deleted. Hunt window 7 d + analysis 7 d + margin 7 d. Apply: curl -sk -u admin -X PUT https://127.0.0.1:9200/_plugins/_ism/policies/l301-archives-lab -H 'Content-Type: application/json' -d @L3-01-ism-archives-lab.json . Indices created before the policy: POST _plugins/_ism/add/<index> {\"policy_id\":\"l301-archives-lab\"}. Verify: GET _plugins/_ism/explain/wazuh-archives-* . Client networks: use the tiered policy of L3-08 and a retention agreed with the data owner.",
+    "default_state": "hot",
+    "states": [
+      {
+        "name": "hot",
+        "actions": [
+          { "replica_count": { "number_of_replicas": 0 } }
+        ],
+        "transitions": [
+          { "state_name": "delete", "conditions": { "min_index_age": "21d" } }
+        ]
+      },
+      {
+        "name": "delete",
+        "actions": [
+          { "delete": {} }
+        ],
+        "transitions": []
+      }
+    ],
+    "ism_template": [
+      { "index_patterns": ["wazuh-archives-*"], "priority": 100 }
+    ]
+  }
+}

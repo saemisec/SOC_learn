@@ -1,0 +1,134 @@
+// L2-08 : KQL hunting queries for Microsoft Sentinel / Log Analytics (and, where noted, Defender XDR advanced hunting).
+//
+// Paid / cloud-only : Sentinel and Log Analytics are billed Azure services; Defender XDR needs Defender licences.
+// The open-source path in the lab is Wazuh (L2-08-wazuh-rules.xml) plus L2-08-cloud-hunt.py on exported JSON.
+// These queries are for client work where the client already has those products.
+// NOT executed: the writing environment had no tenant. Column names follow the Azure Monitor table references
+// (SigninLogs, AADNonInteractiveUserSignInLogs, AuditLogs, OfficeActivity). Two known traps:
+//   - SigninLogs.ResultType is a STRING ("0", "500121"), not a number.
+//   - In AADNonInteractiveUserSignInLogs some columns (LocationDetails, DeviceDetail) are strings holding JSON:
+//     parse_json() them. In SigninLogs they are dynamic.
+// Where to run : Azure portal > Log Analytics workspace > Logs (or Sentinel > Logs). Set the time range in the query.
+// Data is CONFIDENTIAL client data.
+
+// ---------------------------------------------------------------------------------------------------------------
+// Q1. Impossible travel between consecutive successful sign-ins (interactive and non-interactive).
+//     Tuning: corporate egress and VPN PoPs in CorpEgress; speed threshold 900 km/h; min distance 500 km.
+let CorpEgress = dynamic(["192.0.2.10", "192.0.2.200"]);
+union
+  (SigninLogs | extend Loc = LocationDetails, Dev = DeviceDetail),
+  (AADNonInteractiveUserSignInLogs | extend Loc = parse_json(LocationDetails), Dev = parse_json(DeviceDetail))
+| where TimeGenerated between (datetime(2027-02-24T00:00:00Z) .. datetime(2027-03-03T00:00:00Z))
+| where ResultType == "0"
+| extend Lat = todouble(Loc.geoCoordinates.latitude), Lon = todouble(Loc.geoCoordinates.longitude),
+         Country = tostring(Loc.countryOrRegion), City = tostring(Loc.city), DeviceId = tostring(Dev.deviceId)
+| where isnotnull(Lat)
+| project TimeGenerated, UserPrincipalName, IPAddress, AutonomousSystemNumber, City, Country, Lat, Lon, DeviceId, SessionId, AppDisplayName
+| sort by UserPrincipalName asc, TimeGenerated asc
+| extend PrevTime = prev(TimeGenerated), PrevUser = prev(UserPrincipalName), PrevIP = prev(IPAddress),
+         PrevLat = prev(Lat), PrevLon = prev(Lon), PrevCity = prev(City), PrevCountry = prev(Country)
+| where UserPrincipalName == PrevUser and IPAddress != PrevIP
+| extend Km = geo_distance_2points(PrevLon, PrevLat, Lon, Lat) / 1000.0,
+         Hours = datetime_diff('second', TimeGenerated, PrevTime) / 3600.0
+| extend Kmh = Km / max_of(Hours, 1.0/60)
+| where Km > 500 and Kmh > 900
+| extend LikelyFP = PrevIP in (CorpEgress) or IPAddress in (CorpEgress)
+| project TimeGenerated, UserPrincipalName, PrevCity, PrevCountry, PrevIP, City, Country, IPAddress,
+          AutonomousSystemNumber, Km = round(Km), Kmh = round(Kmh), LikelyFP, SessionId, DeviceId
+
+// ---------------------------------------------------------------------------------------------------------------
+// Q2. One session, many origins: the token / cookie replay signal. A SessionId seen from more than one ASN or country.
+union SigninLogs, AADNonInteractiveUserSignInLogs
+| where TimeGenerated > ago(14d)
+| where ResultType == "0" and isnotempty(SessionId)
+| summarize Users = make_set(UserPrincipalName, 5), IPs = make_set(IPAddress, 10), ASNs = make_set(AutonomousSystemNumber, 10),
+            First = min(TimeGenerated), Last = max(TimeGenerated), Count = count() by SessionId
+| where array_length(ASNs) > 1
+| sort by First asc
+
+// ---------------------------------------------------------------------------------------------------------------
+// Q3. MFA fatigue: 5+ x 500121 for one user in 15 minutes, with any later success from the same IP.
+let Fails = SigninLogs
+| where TimeGenerated > ago(7d) and ResultType == "500121"
+| summarize Fails = count(), FailIPs = make_set(IPAddress, 5), Start = min(TimeGenerated), End = max(TimeGenerated)
+            by UserPrincipalName, bin(TimeGenerated, 15m)
+| where Fails >= 5;
+Fails
+| join kind=leftouter (
+    SigninLogs | where TimeGenerated > ago(7d) and ResultType == "0"
+    | project UserPrincipalName, SuccessTime = TimeGenerated, SuccessIP = IPAddress
+  ) on UserPrincipalName
+| where isnull(SuccessTime) or (SuccessTime between (End .. End + 1h) and set_has_element(FailIPs, SuccessIP))
+| summarize arg_max(SuccessTime, *) by UserPrincipalName, Start
+| project UserPrincipalName, Start, End, Fails, FailIPs, SuccessTime, SuccessIP
+
+// ---------------------------------------------------------------------------------------------------------------
+// Q4. Suspicious inbox rules from the UAL (Sentinel Microsoft 365 connector table OfficeActivity).
+//     Parameters is a JSON string with [{Name, Value}] entries.
+OfficeActivity
+| where TimeGenerated > ago(30d)
+| where Operation in ("New-InboxRule", "Set-InboxRule", "UpdateInboxRules")
+| extend P = parse_json(Parameters)
+| mv-apply p = P on (summarize Props = make_bag(bag_pack(tostring(p.Name), tostring(p.Value))))
+| extend Name = tostring(Props.Name), ForwardTo = strcat(tostring(Props.ForwardTo), tostring(Props.RedirectTo), tostring(Props.ForwardAsAttachmentTo)),
+         Folder = tostring(Props.MoveToFolder), Delete = tostring(Props.DeleteMessage), Words = tostring(Props.SubjectOrBodyContainsWords)
+| extend Domains = extract_all(@"@([A-Za-z0-9.-]+)", ForwardTo)
+| extend External = array_length(set_difference(Domains, dynamic(["corp.example", "corpexample.onmicrosoft.com"]))) > 0
+| extend Score = iff(External, 3, 0) + iff(Delete =~ "True", 2, 0)
+               + iff(Folder in~ ("RSS Feeds", "RSS Subscriptions", "Conversation History", "Archive"), 2, 0)
+               + iff(strlen(Name) <= 2 or Name matches regex @"^[^A-Za-z0-9]+$", 2, 0)
+               + iff(Words matches regex @"(?i)invoice|payment|bank|wire|remittance", 1, 0)
+| where Score >= 3
+| project TimeGenerated, UserId, ClientIP, Operation, Name, ForwardTo, Folder, Delete, Words, Score
+| sort by Score desc, TimeGenerated asc
+// KQL uses RE2 (no look-ahead), so the external check compares extracted domains instead of one regex.
+// Domain comparison is case-sensitive here: add tolower() if the tenant has mixed-case addresses.
+
+// ---------------------------------------------------------------------------------------------------------------
+// Q5. Consent to applications with risky scopes (AuditLogs).
+AuditLogs
+| where TimeGenerated > ago(90d)
+| where OperationName == "Consent to application"
+| extend App = tostring(TargetResources[0].displayName), Who = tostring(InitiatedBy.user.userPrincipalName),
+         IP = tostring(InitiatedBy.user.ipAddress), Props = TargetResources[0].modifiedProperties
+| mv-apply mp = Props on (where tostring(mp.displayName) == "ConsentAction.Permissions" | extend Perms = tostring(mp.newValue))
+| where Perms matches regex @"(?i)Mail\.(Read|ReadWrite|Send)|Files\.(Read|ReadWrite)\.All|Sites\.(Read|ReadWrite)\.All|full_access_as_user"
+| project TimeGenerated, Who, IP, App, Perms, Result
+
+// ---------------------------------------------------------------------------------------------------------------
+// Q6. New MFA method registered within 2 hours after a successful sign-in from an IP the user had not used in 30 days.
+let Lookback = 30d;
+let NewIPSignins = SigninLogs
+| where TimeGenerated > ago(7d) and ResultType == "0"
+| join kind=leftanti (
+    SigninLogs | where TimeGenerated between (ago(Lookback) .. ago(7d)) and ResultType == "0"
+    | distinct UserPrincipalName, IPAddress
+  ) on UserPrincipalName, IPAddress
+| project SigninTime = TimeGenerated, UserPrincipalName, IPAddress, AutonomousSystemNumber;
+AuditLogs
+| where TimeGenerated > ago(7d) and OperationName == "User registered security info"
+| extend UserPrincipalName = tostring(InitiatedBy.user.userPrincipalName), RegIP = tostring(InitiatedBy.user.ipAddress)
+| join kind=inner NewIPSignins on UserPrincipalName
+| where TimeGenerated between (SigninTime .. SigninTime + 2h)
+| project TimeGenerated, UserPrincipalName, RegIP, SigninTime, IPAddress, AutonomousSystemNumber, ResultReason
+
+// ---------------------------------------------------------------------------------------------------------------
+// Q7. Device code sign-ins, and any later use of the same session from another ASN.
+let DC = SigninLogs
+| where TimeGenerated > ago(14d) and AuthenticationProtocol == "deviceCode"
+| project DcTime = TimeGenerated, UserPrincipalName, DcIP = IPAddress, DcASN = AutonomousSystemNumber, SessionId, AppDisplayName;
+DC
+| join kind=leftouter (
+    AADNonInteractiveUserSignInLogs | where TimeGenerated > ago(14d)
+    | project UseTime = TimeGenerated, SessionId, UseIP = IPAddress, UseASN = AutonomousSystemNumber, UserAgent
+  ) on SessionId
+| where isnull(UseASN) or UseASN != DcASN
+| project DcTime, UserPrincipalName, AppDisplayName, DcIP, DcASN, UseTime, UseIP, UseASN, UserAgent
+
+// ---------------------------------------------------------------------------------------------------------------
+// Q8. Defender XDR advanced hunting (different tables and names): inbox rules from CloudAppEvents.
+//     Run in security.microsoft.com > Hunting > Advanced hunting. Column names per the CloudAppEvents reference.
+CloudAppEvents
+| where Timestamp > ago(30d)
+| where ActionType in ("New-InboxRule", "Set-InboxRule", "UpdateInboxRules")
+| project Timestamp, AccountDisplayName, IPAddress, ActionType, RawEventData

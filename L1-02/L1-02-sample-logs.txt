@@ -1,0 +1,56 @@
+# L1-02 : SIEM and the log pipeline - sample log lines for wazuh-logtest
+# CONSTRUCTED for training, not captured from a live lab. Consistent with chapter L1-02 and with L1-01.
+# Times: MikroTik clock is UTC (L1-02-mikrotik-logging.rsc). FW01 clock in the scenario (2026-12-09) is
+# Asia/Tehran (UTC+03:30) on purpose: header 12:10:05 = 08:40:05Z. It is set to UTC during the fix.
+#
+# How to use (Wazuh manager 10.10.10.50, root):
+#   /var/ossec/bin/wazuh-logtest          paste ONE line (without the leading "# ..." comment lines)
+#   /var/ossec/bin/wazuh-logtest -v       same, plus every rule that was tried
+# The [EVENTCHANNEL] JSON lines must go through the logtest API with log_format "eventchannel"
+# (chapter section 3.7.4); pasting them into the CLI tests them as plain JSON, which is not the same path.
+
+########## [A] MikroTik firewall, section 3.5 (port scan from the attacker segment) ##########
+Dec 14 07:20:01 MikroTik firewall,info ATK-SEG forward: in:ether3 out:ether2, connection-state:new src-mac 08:00:27:5a:99:05, proto ICMP (type 8, code 0), 10.10.99.5->10.10.10.21, len 84
+Dec 14 07:20:05 MikroTik firewall,info ATK-SEG forward: in:ether3 out:ether2, connection-state:new src-mac 08:00:27:5a:99:05, proto TCP (SYN), 10.10.99.5:40208->10.10.10.21:445, len 60
+Dec 14 07:20:05 MikroTik firewall,info ATK-SEG forward: in:ether3 out:ether2, connection-state:new src-mac 08:00:27:5a:99:05, proto TCP (SYN), 10.10.99.5:40208->10.10.10.21:135, len 60
+Dec 14 07:20:05 MikroTik firewall,info ATK-SEG forward: in:ether3 out:ether2, connection-state:new src-mac 08:00:27:5a:99:05, proto TCP (SYN), 10.10.99.5:40208->10.10.10.21:3389, len 60
+Dec 14 07:20:06 MikroTik firewall,info ATK-SEG forward: in:ether3 out:ether2, connection-state:new src-mac 08:00:27:5a:99:05, proto TCP (SYN), 10.10.99.5:40208->10.10.10.21:5985, len 60
+
+########## [B] MikroTik logins, section 3.5 (lab account labtest, router SSH) ##########
+Dec 14 07:31:02 MikroTik system,error,critical login failure for user labtest from 10.10.99.5 via ssh
+Dec 14 07:31:09 MikroTik system,error,critical login failure for user labtest from 10.10.99.5 via ssh
+Dec 14 07:31:16 MikroTik system,error,critical login failure for user labtest from 10.10.99.5 via ssh
+Dec 14 07:31:23 MikroTik system,error,critical login failure for user labtest from 10.10.99.5 via ssh
+Dec 14 07:31:30 MikroTik system,error,critical login failure for user labtest from 10.10.99.5 via ssh
+Dec 14 07:31:40 MikroTik system,info,account user labtest logged in from 10.10.99.5 via ssh
+
+########## [C] MikroTik heartbeat, section 3.10 ##########
+Dec 14 07:35:00 MikroTik script,info SIEM-HEARTBEAT src=MikroTik seq=87
+
+########## [D] FW01 (OPNsense) filterlog, BSD format, section 3.6 and scenario (section 4) ##########
+# CSV fields (pfSense/OPNsense raw filter log, IPv4 TCP): rule nr, sub-rule, anchor, tracker, interface,
+# reason, action, direction, ip version, tos, ecn, ttl, id, offset, flags, proto id, proto, length,
+# src, dst, src port, dst port, data length, tcp flags, seq, ack, window, urg, options
+# Scenario day: Wednesday 2026-12-09. FW01 clock on Asia/Tehran: header 12:10:05 = 08:40:05Z.
+# BSD syslog pads a one-digit day with a space: "Dec  9".
+Dec  9 12:10:05 FW01.corp.internal filterlog[51234]: 5,,,02f4bab031b57d1e30553ce08e0ec131,vtnet1,match,block,in,4,0x0,,64,41522,0,DF,6,tcp,60,10.10.99.5,10.10.10.2,49822,3389,0,S,3189024411,,64240,,mss;sackOK;TS;nop;wscale
+Dec  9 12:10:05 FW01.corp.internal filterlog[51234]: 5,,,02f4bab031b57d1e30553ce08e0ec131,vtnet1,match,block,in,4,0x0,,64,41523,0,DF,6,tcp,60,10.10.99.5,10.10.10.2,49822,445,0,S,3189024411,,64240,,mss;sackOK;TS;nop;wscale
+Dec  9 12:10:05 FW01.corp.internal filterlog[51234]: 5,,,02f4bab031b57d1e30553ce08e0ec131,vtnet1,match,block,in,4,0x0,,64,41524,0,DF,6,tcp,60,10.10.99.5,10.10.10.2,49822,5985,0,S,3189024411,,64240,,mss;sackOK;TS;nop;wscale
+# After the fix (FW01 on UTC), retest at 10:32Z:
+Dec  9 10:32:14 FW01.corp.internal filterlog[51234]: 5,,,02f4bab031b57d1e30553ce08e0ec131,vtnet1,match,block,in,4,0x0,,64,52210,0,DF,6,tcp,60,10.10.99.5,10.10.10.2,50114,3389,0,S,2210984471,,64240,,mss;sackOK;TS;nop;wscale
+# A pass line for comparison (logged because the rule has logging enabled):
+Dec  9 08:42:40 FW01.corp.internal filterlog[51234]: 72,,,a8c2d71e5f0b49e1c2f3a4b5c6d7e8f9,vtnet1,match,pass,in,4,0x0,,64,20811,0,DF,6,tcp,60,10.10.10.21,203.0.113.14,52144,443,0,S,1129384711,,64240,,mss;sackOK;TS;nop;wscale
+# The same block line as OPNsense sends it with "RFC 5424" ticked (header differs, CSV identical):
+<134>1 2026-12-09T12:10:05+03:30 FW01.corp.internal filterlog 51234 - [meta sequenceId="18"] 5,,,02f4bab031b57d1e30553ce08e0ec131,vtnet1,match,block,in,4,0x0,,64,41522,0,DF,6,tcp,60,10.10.99.5,10.10.10.2,49822,3389,0,S,3189024411,,64240,,mss;sackOK;TS;nop;wscale
+
+########## [E] Not decodable on purpose: MikroTik line with remote-log-format=default (no syslog header) ##########
+firewall,info ATK-SEG forward: in:ether3 out:ether2, connection-state:new src-mac 08:00:27:5a:99:05, proto TCP (SYN), 10.10.99.5:40208->10.10.10.21:445, len 60
+
+########## [F] [EVENTCHANNEL] L1-01 case replay, section 3.7.4 (WS01, 2026-12-07, keep exactly as in L1-01) ##########
+# 4625, the 10th failure (05:36:47Z); in L1-01 the 8th failure at 05:36:41Z fired 60204
+{"win":{"system":{"providerName":"Microsoft-Windows-Security-Auditing","eventID":"4625","channel":"Security","computer":"WS01.corp.internal","systemTime":"2026-12-07T05:36:41.3051240Z"},"eventdata":{"targetUserName":"m.rahimi","targetDomainName":"CORP","status":"0xc000006d","subStatus":"0xc000006a","logonType":"3","logonProcessName":"NtLmSsp","authenticationPackageName":"NTLM","workstationName":"KALI","ipAddress":"10.10.99.5","ipPort":"40222"}}}
+# 4624, the successful logon (05:38:15Z), logon ID 0x5a3f1c
+{"win":{"system":{"providerName":"Microsoft-Windows-Security-Auditing","eventID":"4624","channel":"Security","computer":"WS01.corp.internal","systemTime":"2026-12-07T05:38:15.0412270Z"},"eventdata":{"targetUserName":"m.rahimi","targetDomainName":"CORP","targetLogonId":"0x5a3f1c","logonType":"3","logonProcessName":"NtLmSsp","authenticationPackageName":"NTLM","workstationName":"KALI","ipAddress":"10.10.99.5","ipPort":"40236"}}}
+
+########## [G] [EVENTCHANNEL] L1-01 A2 false positive replay, section 3.7.5 (WS02, Sysmon 1) ##########
+{"win":{"system":{"providerName":"Microsoft-Windows-Sysmon","eventID":"1","channel":"Microsoft-Windows-Sysmon/Operational","computer":"WS02.corp.internal","systemTime":"2026-12-07T05:31:06.4130000Z"},"eventdata":{"utcTime":"2026-12-07 05:31:06.412","image":"C:\\Windows\\System32\\notepad.exe","originalFileName":"NOTEPAD.EXE","commandLine":"\"C:\\Windows\\System32\\notepad.exe\" C:\\Users\\h.ahmadi\\Documents\\mimikatz-detection-notes.txt","user":"CORP\\h.ahmadi","parentImage":"C:\\Windows\\explorer.exe"}}}

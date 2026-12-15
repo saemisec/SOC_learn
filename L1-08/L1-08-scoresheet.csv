@@ -1,0 +1,17 @@
+ticket,level,title,correct_verdict,verdict_3,evidence_2,root_cause_2,action_2,detection_1,total_10,time_min,notes
+T-1080,simple,Encoded PowerShell from scheduled task on WS02,BTP,,,,,,,,
+T-1081,simple,Feed hit on CDN address (VendorX-partner),FP,,,,,,,,
+T-1082,simple,Suricata on internal update mirror 10.10.10.30,BTP (plus open risk: /srv/maint writable by analysts),,,,,,,,
+T-1083,medium,DNS to newly registered domain hr-benefits-2027.example,BTP if HR confirms by phone; else TP,,,,,,,,
+T-1084,medium,Atypical travel Client-A (VPN),BTP if user confirms; policy finding IT-POL-07,,,,,,,,
+T-1085,medium,Vulnerability scanner success after failures,FP,,,,,,,,
+T-1086,medium,svc-backup brute force from WS01 (old password in mapped drive),BTP (plus credential finding),,,,,,,,
+T-1087,medium,HTML smuggling phishing on WS02,TP (P1),,,,,,,,
+T-1088,medium,Scheduled task persistence on WS02,TP (same incident as T-1087),,,,,,,,
+T-1089,medium-hard,Honeytoken during password spray,TP (P1),,,,,,,,
+T-1090,medium-hard,MikroTik login from unknown LAN IP,TP (P1),,,,,,,,
+T-1091,hard,PsExec on EX01 without Sysmon,BTP medium confidence (plus visibility gap),,,,,,,,
+T-1092,hard,SO canary missing because of clock drift,No incident (operational finding),,,,,,,,
+T-1093,hard,SRV-LNX01 silent with full disk,No incident (operational finding; blind window),,,,,,,,
+T-1094,hardest,Excel spawns cmd.exe hidden behind a known-benign KB,TP (P1),,,,,,,,
+TOTAL,,,,,,,,,,,pass >= 120 of 150

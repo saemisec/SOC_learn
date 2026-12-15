@@ -1,0 +1,64 @@
+<!--
+  L1-05 : Network security monitoring
+  Host-side rules for the T-1052 scenario. Security Onion is still NOT connected to Wazuh in this lab
+  (L1-03 as-built, limitation 4); the analyst correlates the two consoles by time, IP and host name.
+  These rules give the Wazuh side of the same story, so the network alert has a host answer:
+  "which process, started by what, under which user".
+
+  Rule ID range used by L1-05: 101500-101599.
+  (L1-02: 101200-101299, L1-03: 101300-101399, L1-04: 101400-101499, BASE-05: 100500-100549.)
+
+  Works together with BASE-05-wazuh-rules.xml if you loaded it: 100511 (PowerShell web connection from the
+  LAN into 10.10.99.0/24) and 100520 (repetition) already cover the Sysmon 3 side of the beacon, so this
+  file does NOT add another Sysmon 3 rule. It adds the two things BASE-05 does not see:
+    101500  Sysmon 22 : DNS query for the scenario C2 domain (exact indicator, TR-2026-118)
+    101501  Sysmon 1  : hidden, non-interactive PowerShell running a script from C:\ProgramData, started
+                        by the Task Scheduler service (svchost.exe ... -s Schedule)
+
+  Install on the Wazuh manager (10.10.10.50), root:
+    cp L1-05-wazuh-rules.xml /var/ossec/etc/rules/
+    chown wazuh:wazuh /var/ossec/etc/rules/L1-05-wazuh-rules.xml && chmod 660 /var/ossec/etc/rules/L1-05-wazuh-rules.xml
+    /var/ossec/bin/wazuh-analysisd -t && systemctl restart wazuh-manager
+
+  Built for Wazuh 4.14.11. Parents (re-check after every upgrade):
+    61603, 61618   Sysmon event 1  (same parents as L1-02/L1-03/L1-04 rules)
+    sysmon_event_22 group for Sysmon event 22 (BASE-05 used the same group; L1-04 used rule 61650)
+  Shadowing (L1-02 section 2.6): a built-in child of 61603 that matches "powershell -WindowStyle Hidden"
+  first would stop 101501 from being evaluated. Test with the logtest API (log_format eventchannel,
+  L1-02 section 3.7.4). If the final rule is a built-in 92xxx rule, add that rule ID to <if_sid> of 101501.
+  Field names: win.eventdata.* with lower-case first letter (L1-02).
+  ATT&CK v20.1: T1071.001 Web Protocols (C2), T1053.005 Scheduled Task, T1059.001 PowerShell.
+  NOT TESTED on a live manager.
+-->
+
+<group name="local,l105,windows,sysmon,c2,">
+
+  <!-- Exact indicator from TR-2026-118. Level 12: any hit is a case, the domain has no legitimate use. -->
+  <rule id="101500" level="12">
+    <if_group>sysmon_event_22</if_group>
+    <field name="win.eventdata.queryName" type="pcre2">(?i)(^|\.)static-cdn-sync\.test$</field>
+    <description>L1-05: $(win.eventdata.image) on $(win.system.computer) resolved C2 domain $(win.eventdata.queryName) (TR-2026-118)</description>
+    <!-- T1071.001: the lookup serves the web C2 channel. Not T1071.004 (C2 inside DNS). -->
+    <mitre>
+      <id>T1071.001</id>
+    </mitre>
+  </rule>
+
+  <!-- Behaviour, not indicator: PowerShell with a hidden window and -File under C:\ProgramData, whose parent
+       is the Task Scheduler service. Legit software does this too (some management agents), so level 10, and
+       the description says what to check. Parent command line contains "-s Schedule" on Windows 10 1703+ /
+       Windows 11, where the service runs in its own svchost (verify on your build, chapter section 10). -->
+  <rule id="101501" level="10">
+    <if_sid>61603, 61618</if_sid>
+    <field name="win.eventdata.image" type="pcre2">(?i)\\powershell\.exe$</field>
+    <!-- one field tag with two lookaheads (order-independent) instead of two tags with the same name -->
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)^(?=.*\s-(w|win|windowstyle)\s+hidden)(?=.*\s-f(ile)?\s+"?C:\\ProgramData\\)</field>
+    <field name="win.eventdata.parentCommandLine" type="pcre2">(?i)svchost\.exe.*-s\s+Schedule</field>
+    <description>L1-05: hidden PowerShell script from ProgramData started by a scheduled task on $(win.system.computer) user $(win.eventdata.user) - check the task (4698, Task Scheduler) and its network activity</description>
+    <mitre>
+      <id>T1053.005</id>
+      <id>T1059.001</id>
+    </mitre>
+  </rule>
+
+</group>

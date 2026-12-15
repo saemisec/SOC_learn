@@ -1,0 +1,35 @@
+time_utc,lane,host,actor,event,source,evidence,confidence,attack_id
+2027-02-09T09:12:38Z,attacker,DC01,10.10.99.5,New TCP connection 10.10.99.5:51000 to 10.10.10.10:389 (LDAP). Query content not logged,MikroTik ATK-SEG; Zeek conn.log,E-007;E-009,confirmed,T1087.002
+2027-02-09T09:12:40Z,attacker,DC01,m.ahmadi,4768 TGT issued to m.ahmadi from 10.10.99.5 (pre-auth type 2),DC01 Security,E-003,confirmed,T1078.002
+2027-02-09T09:12:44Z,attacker,DC01,m.ahmadi,4769 service ticket for svc-sql with RC4 (0x17) requested from 10.10.99.5 port 51002. Record 418834,DC01 Security; Zeek kerberos.log,E-003;E-009,confirmed,T1558.003
+2027-02-09T09:12:45Z,detection,wazuh,Wazuh,Alert rule 100300 level 12. Ticket T-2060,Wazuh,E-008,confirmed,
+2027-02-09T09:21:30Z,response,wazuh,s.karimi,Ticket acknowledged,Ticket T-2060,,confirmed,
+2027-02-09T09:33:00Z,response,,s.karimi,Phone call to m.ahmadi. No answer,Ticket T-2060,,confirmed,
+2027-02-09T09:40:00Z,response,,s.karimi,m.ahmadi reached by phone: not me. On WS01 since 08:31,Ticket T-2060; interview note,E-011,confirmed,
+2027-02-09T09:41:07Z,gap,,10.10.99.5,No attacker telemetry 09:12:44 to 09:41:07. Assessed: offline cracking of the svc-sql ticket,inference from E-003,E-003,probable,T1110.002
+2027-02-09T09:41:07Z,attacker,DC01,svc-sql,4768 TGT issued to svc-sql from 10.10.99.5. Password of svc-sql is known to the attacker from here on,DC01 Security,E-003,confirmed,T1078.002
+2027-02-09T09:41:09Z,attacker,DC01,svc-sql,4624 type 3 for svc-sql from 10.10.99.5. Logon ID 0x2f41a7,DC01 Security,E-003,confirmed,T1078.002
+2027-02-09T09:42:00Z,response,wazuh,s.karimi,Verdict: true positive,Ticket T-2060,,confirmed,
+2027-02-09T09:43:12Z,attacker,DC01,svc-sql,4728 svc-sql added to group IT-Admins by svc-sql. Record 419102. IT-Admins is a member of Domain Admins,DC01 Security,E-003;E-006,confirmed,T1098.007
+2027-02-09T09:44:00Z,response,,s.karimi,Escalation to Tier 2,Ticket T-2060,,confirmed,
+2027-02-09T09:44:02Z,attacker,DC01,svc-sql,4768 new TGT for svc-sql from 10.10.99.5,DC01 Security,E-003,confirmed,T1078.002
+2027-02-09T09:46:18Z,attacker,DC01,svc-sql,4624 type 3 for svc-sql from 10.10.99.5 with 4672 special privileges. Logon ID 0x30c5e2. SMB connection opens,DC01 Security; Zeek conn.log,E-003;E-009,confirmed,T1021.002
+2027-02-09T09:46:21Z,attacker,DC01,svc-sql,7045 service XkTqLmZw installed and run as LocalSystem. Record 20417. Command: whoami /groups,DC01 System; DC01 Sysmon 1,E-004;E-005,confirmed,T1569.002
+2027-02-09T09:47:05Z,attacker,DC01,SYSTEM,Command: net group Domain Admins /domain,DC01 Sysmon 1; DC01 System 7045,E-005;E-004,confirmed,T1069.002
+2027-02-09T09:48:30Z,attacker,DC01,SYSTEM,Command: nltest /dclist:corp.internal,DC01 Sysmon 1; DC01 System 7045,E-005;E-004,confirmed,T1018
+2027-02-09T09:50:12Z,attacker,DC01,SYSTEM,Command: net user /domain,DC01 Sysmon 1; DC01 System 7045,E-005;E-004,confirmed,T1087.002
+2027-02-09T09:52:00Z,response,,b.tehrani,Incident declared INC-2027-006 at P2,Ticket T-2060,,confirmed,
+2027-02-09T09:54:47Z,attacker,DC01,SYSTEM,Command: dir C:\Windows\NTDS,DC01 Sysmon 1; DC01 System 7045,E-005;E-004,confirmed,T1083
+2027-02-09T09:58:00Z,response,,b.tehrani,Severity raised to P1: privileged group and domain controller involved,Ticket T-2060,,confirmed,
+2027-02-09T09:58:41Z,attacker,DC01,SYSTEM,Command: vssadmin list shadows. Last attacker command,DC01 Sysmon 1; DC01 System 7045,E-005;E-004,confirmed,T1083
+2027-02-09T09:59:40Z,response,DC01,b.tehrani,Snapshot of VM 110 with RAM (post_L206_20270209),Proxmox task log,E-001,confirmed,
+2027-02-09T10:01:10Z,response,DC01,b.tehrani,Live response on DC01,Ticket T-2060,E-002,confirmed,
+2027-02-09T10:04:30Z,response,MikroTik,b.tehrani,Drop rule for 10.10.99.5 with log prefix INC-2027-006. Open SMB connection cut,MikroTik; Zeek conn.log,E-007;E-009,confirmed,
+2027-02-09T10:05:10Z,response,DC01,t0.admin,svc-sql disabled (4725 at 10:05:11),DC01 Security,E-008,confirmed,
+2027-02-09T10:05:20Z,response,DC01,t0.admin,m.ahmadi disabled (4725 at 10:05:21),DC01 Security,E-008,confirmed,
+2027-02-09T10:05:40Z,response,DC01,t0.admin,svc-sql removed from IT-Admins (4729 at 10:05:41),DC01 Security,E-008,confirmed,
+2027-02-09T10:06:00Z,response,DC01,t0.admin,SMB sessions of svc-sql closed. Containment complete,Ticket T-2060,E-008,confirmed,
+2027-02-09T10:08:14Z,attacker,MikroTik,10.10.99.5,New SYN 10.10.99.5:51388 to 10.10.10.10:445 dropped. Prefix INC-2027-006,MikroTik,E-008,confirmed,
+2027-02-09T10:15:00Z,response,,b.tehrani,Management briefed by phone. Written notice at 10:25,Ticket T-2060,,confirmed,
+2027-02-09T14:30:00Z,recovery,DC01,t0.admin,krbtgt password reset (first),DC01 Security 4724,,confirmed,
+2027-02-10T14:45:00Z,recovery,DC01,t0.admin,krbtgt password reset (second),DC01 Security 4724,,confirmed,

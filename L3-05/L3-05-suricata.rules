@@ -1,0 +1,23 @@
+# L3-05 : Advanced malware analysis - network signatures derived from reverse engineering
+#
+# TRAINING rules for the Practical Malware Analysis samples analysed in L3-05 (Lab13-01 and the Lab14 family).
+# The samples never run on the lab LAN; these rules exist to practise turning RE output into NSM detections and
+# to catch an accidental run. They are domain-independent where possible (pattern from the code, not the IOC).
+#
+# Where : Security Onion 2.4.211 (10.10.10.60), SOC -> Detections -> blue "+" -> Language: Suricata -> paste -> CREATE
+#         (same method as L1-05). Verify with the "Custom Detections" filter: three rules, Status enabled.
+# SIDs  : 1130350-1130359 reserved for L3-05.
+# ATT&CK: v20.1
+# Engine: Suricata 7 syntax (sticky buffers, bsize, endswith, dotprefix, PCRE backreference). Not run in the
+#         authoring environment; test offline with a PCAP from MAL-NET (FakeNet PCAP) before enabling.
+
+# PMA Lab13-01: GET with UA exactly "Mozilla/4.0" (11 bytes) and a URI that is one Base64 segment of <=16 chars
+# between slashes (= Base64 of the first 12 characters of the host name).
+alert http $HOME_NET any -> $EXTERNAL_NET any (msg:"L3-05 TRAINING PMA Lab13-01 beacon: Mozilla/4.0 + base64 hostname path"; flow:established,to_server; http.method; content:"GET"; http.user_agent; content:"Mozilla/4.0"; bsize:11; http.uri; pcre:"/^\/[A-Za-z0-9+\/]{4,16}={0,2}\/$/"; classtype:trojan-activity; sid:1130350; rev:1; metadata:attack_id T1071.001, attack_id T1132.001, chapter L3-05;)
+
+# PMA Lab14 family (Lab14-01 and the unpacked Lab18-0x): GET /<base64>/<c>.png where <c> is the LAST character of the
+# base64 part (backreference \1). Padding is 'a' instead of '=', which stays inside the alphabet class.
+alert http $HOME_NET any -> $EXTERNAL_NET any (msg:"L3-05 TRAINING PMA Lab14 family beacon: /<b64>/<lastchar>.png"; flow:established,to_server; http.method; content:"GET"; http.uri; content:".png"; endswith; pcre:"/^\/[A-Za-z0-9+\/]{8,}([A-Za-z0-9+\/])\/\1\.png$/"; classtype:trojan-activity; sid:1130351; rev:1; metadata:attack_id T1071.001, attack_id T1132.002, chapter L3-05;)
+
+# DNS query for the PMA training C2 domain from the lab (canary for an accidental run outside MAL-NET).
+alert dns $HOME_NET any -> any any (msg:"L3-05 TRAINING DNS query for the PMA training C2 domain"; dns.query; dotprefix; content:".practicalmalwareanalysis.com"; nocase; endswith; classtype:trojan-activity; sid:1130352; rev:1; metadata:attack_id T1071.001, chapter L3-05;)

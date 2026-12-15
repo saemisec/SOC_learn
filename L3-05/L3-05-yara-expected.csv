@@ -1,0 +1,17 @@
+case,file,rule,expect,why
+l305,Lab13-01.bin,L305_PMA_Lab13_01_Sample,1,the build the rule was written on
+l305,Lab13-01.bin,L305_PMA_Lab13_Family_ResourceXorBeacon,1,family rule must cover its own sample
+l305,Lab14-01.bin,L305_PMA_Lab14_Family_Beacon,1,unpacked member of the Lab14 family
+l305,Lab18-01.bin,L305_PMA_Lab14_Family_Beacon,0,packed on disk: the family rule is written on unpacked code (by design)
+l305,Lab18-01.bin,L305_UPX_Modified_Triage,1,modified UPX layout without the UPX! marker
+l305,Lab18-01.unpacked.bin,L305_PMA_Lab14_Family_Beacon,1,Scylla-fixed dump of Lab18-01 (created in section 4)
+l305,Lab16-01.bin,L305_PEB_AntiDebug_Triage,1,PEB BeingDebugged/NtGlobalFlag checks
+t2155,A.bin,L305_PMA_Lab14_Family_Beacon,1,sample A of ticket T-2155
+t2155,B.bin,L305_PMA_Lab14_Family_Beacon,0,sample B is packed on disk
+t2155,B.bin,L305_UPX_Modified_Triage,1,sample B packer tag
+t2155,B.unpacked.bin,L305_PMA_Lab14_Family_Beacon,1,Scylla-fixed dump of B
+t2155,B.unpacked.bin,L305_PMA_Lab14_Family_Mem,1,memory rule also fires on the dump file
+neighbour,Lab13-01.exe,L305_PMA_Lab13_01_Sample,1,allowed hit in pma-all
+neighbour,Lab13-01.exe,L305_PMA_Lab13_Family_ResourceXorBeacon,1,allowed hit in pma-all
+neighbour,Lab14-01.exe,L305_PMA_Lab14_Family_Beacon,1,allowed hit in pma-all
+neighbour,Lab14-01.exe,L305_PMA_Lab14_Family_Mem,1,allowed hit in pma-all (strings are in the unpacked file too)

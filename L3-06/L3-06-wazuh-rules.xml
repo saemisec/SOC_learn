@@ -1,0 +1,164 @@
+<!--
+  L3-06 : Cyber threat intelligence
+  MISP IOC hits (CDB lists from L3-06-misp-to-wazuh.py), the live MISP hash lookup (L3-06-custom-misp.py) and two
+  behaviour rules derived from the VX-217 campaign (scenario, chapter section 4.3 step 8).
+
+  Rule ID range used by L3-06 : 103600-103699.
+  Earlier ranges: L1-06 101600-101699, L1-07 101700-101799, L3-01 103100-103199, L3-02 103200-103299,
+  L3-03 103300-103399, L3-04 103400-103499, L3-08 103800-103899.
+
+  Lists (declare inside the existing <ruleset> of /var/ossec/etc/ossec.conf; see L3-06-wazuh-ossec-additions.xml):
+    etc/lists/l306/l306-ip        IPv4 from MISP, to_ids, published, warninglists enforced, not expired
+    etc/lists/l306/l306-domain    domains, same rules
+  CDB lists are compiled when wazuh-analysisd starts: restart the manager after every list change.
+
+  Install on the Wazuh manager (10.10.10.50), root:
+    cp L3-06-wazuh-rules.xml /var/ossec/etc/rules/
+    chown wazuh:wazuh /var/ossec/etc/rules/L3-06-wazuh-rules.xml && chmod 660 /var/ossec/etc/rules/L3-06-wazuh-rules.xml
+    /var/ossec/bin/wazuh-analysisd -t && systemctl restart wazuh-manager
+
+  Built against the Wazuh 4.14.11 ruleset and ATT&CK v20.1. Parents (built-in or earlier chapters; re-check after
+  every upgrade, chapter 10.4):
+    87700 / 87701         pf decoder parent / block child (L1-02, L1-06)
+    sysmon_event3         group of built-in Sysmon 3 rules (name not verified, L1-06 10.4 item 8)
+    sysmon_event_22       group of built-in Sysmon 22 rules (name not verified)
+    61603, 61618          Sysmon 1 base and svchost child (L1-07, L3-04)
+    91802, 91837, 91809   PowerShell 4104 base and two built-in children that can shadow ours (L1-07)
+    101725                L1-07: scheduled task (4698) that runs an interpreter or a user-folder binary
+
+  Shadowing (L1-02 section 2.6): 103610 is a sibling of every other local child of 61603/61618. If another local
+  rule matches the same Sysmon 1 event first, 103610 does not fire for it, and the MISP lookup does not run for that
+  event. Those events already alert on their own; add their IDs to <rule_id> of the integration if you want the
+  lookup for them too.
+
+  ATT&CK: no <mitre> on 103600-103622 on purpose. An IOC hit is a claim about an indicator, not an observed
+  technique (L1-06 section 2.14). 103630 and 103631 are behaviours and carry <mitre>.
+-->
+
+<!-- ============================ CDB : MISP IP and domain hits ============================ -->
+<group name="local,l306,threat_intel,misp,sysmon,feed_hit,">
+
+  <!-- Sysmon 3: a process connected to a MISP IOC IP. Process and user are in the event. -->
+  <rule id="103600" level="10">
+    <if_group>sysmon_event3</if_group>
+    <list field="win.eventdata.destinationIp" lookup="address_match_key">etc/lists/l306/l306-ip</list>
+    <description>L3-06: $(win.eventdata.image) on $(win.system.computer) connected to MISP IOC IP $(win.eventdata.destinationIp):$(win.eventdata.destinationPort)</description>
+  </rule>
+
+  <!-- Sysmon 22: DNS query for a MISP IOC domain. match_key is an exact match on the whole queryName.
+       Failed queries (NXDOMAIN, QueryStatus 9003) match too: the host tried. -->
+  <rule id="103601" level="10">
+    <if_group>sysmon_event_22</if_group>
+    <list field="win.eventdata.queryName" lookup="match_key">etc/lists/l306/l306-domain</list>
+    <description>L3-06: DNS query for MISP IOC domain $(win.eventdata.queryName) by $(win.eventdata.image) on $(win.system.computer)</description>
+  </rule>
+
+</group>
+
+<group name="local,l306,threat_intel,misp,firewall,feed_hit,">
+
+  <!-- FW01 block, LAN source, destination in the MISP list. Child of 87701 like L1-06 101600. -->
+  <rule id="103602" level="10">
+    <if_sid>87701</if_sid>
+    <srcip>10.10.10.0/24</srcip>
+    <list field="dstip" lookup="address_match_key">etc/lists/l306/l306-ip</list>
+    <description>L3-06: LAN host $(srcip) tried MISP IOC IP $(dstip):$(dstport) (blocked by FW01); grep the key in etc/lists/l306/l306-ip for the event</description>
+  </rule>
+
+  <!-- FW01 pass to a MISP IOC IP. In the lab only MISP01 (L3-06-CTI-OUT) and SRV-LNX01 (L1-06-ENRICH-OUT) have
+       logged pass rules to the Internet. -->
+  <rule id="103603" level="12">
+    <if_sid>87700</if_sid>
+    <action>pass</action>
+    <srcip>10.10.10.0/24</srcip>
+    <list field="dstip" lookup="address_match_key">etc/lists/l306/l306-ip</list>
+    <description>L3-06: LAN host $(srcip) connected to MISP IOC IP $(dstip):$(dstport) (passed FW01)</description>
+  </rule>
+
+</group>
+
+<!-- ============================ Live hash lookup : input and results ============================ -->
+<group name="local,l306,threat_intel,misp,sysmon,">
+
+  <!-- Input of the integration (integratord only sees ALERTS, and the Sysmon 1 base rule does not alert).
+       Binaries started from user-writable paths only: \Users\, \ProgramData\, \Windows\Temp\, \PerfLogs\.
+       Level 3 = indexed (log_alert_level 3), not a queue item. In a busy network, consider a frequency or
+       allowlist child to keep the volume down. -->
+  <rule id="103610" level="3">
+    <if_sid>61603, 61618</if_sid>
+    <field name="win.eventdata.image" type="pcre2">(?i)^c:\\(users|programdata|windows\\temp|perflogs)\\</field>
+    <description>L3-06: binary started from a user-writable path on $(win.system.computer): $(win.eventdata.image) (MISP hash lookup candidate)</description>
+    <group>misp_candidate,</group>
+  </rule>
+
+</group>
+
+<group name="local,l306,threat_intel,misp,">
+
+  <!-- Result events from L3-06-custom-misp.py arrive through the queue socket as "1:misp:{json}" and are decoded
+       by the built-in JSON decoder (same pattern as the built-in VirusTotal rules). agent.name is the MANAGER;
+       the original host is data.source.agent_name. -->
+  <rule id="103620" level="12">
+    <decoded_as>json</decoded_as>
+    <field name="integration">^misp$</field>
+    <field name="misp.hit">^yes$</field>
+    <field name="misp.weak">^no$</field>
+    <description>L3-06: MISP hit $(misp.ioc_type) on $(source.agent_name): $(source.image) in event $(misp.event_id) ($(misp.event_info)) $(misp.tlp)</description>
+    <group>misp_hit,</group>
+  </rule>
+
+  <!-- Same hit, but the MISP event is rated information-credibility 4-6 (doubtful / improbable / cannot be judged).
+       Admiralty changes the queue, not only the brief (chapter 10.2). -->
+  <rule id="103621" level="6">
+    <decoded_as>json</decoded_as>
+    <field name="integration">^misp$</field>
+    <field name="misp.hit">^yes$</field>
+    <field name="misp.weak">^yes$</field>
+    <description>L3-06: MISP hit (weak source, Admiralty $(misp.admiralty)) $(misp.ioc_type) on $(source.agent_name): $(source.image) in event $(misp.event_id)</description>
+    <group>misp_hit,misp_weak,</group>
+  </rule>
+
+  <!-- The lookup failed (MISP down, TLS, key). A lookup that fails silently sells "no data" as "clean". -->
+  <rule id="103622" level="5">
+    <decoded_as>json</decoded_as>
+    <field name="integration">^misp$</field>
+    <field name="misp.hit">^error$</field>
+    <description>L3-06: $(misp.error) (hash from $(source.agent_name) not checked)</description>
+    <group>misp_error,lab_health,</group>
+  </rule>
+
+</group>
+
+<!-- ============================ VX-217 behaviours (scenario INT-2027-014) ============================ -->
+<group name="local,l306,windows,">
+
+  <!-- 4104: a script block sets a product-like user agent "DeviceSync/<n>". Tool marker for DeviceSync 2.3
+       (Invoke-WebRequest -UserAgent "DeviceSync/2.3 (+health)"). Low on the Pyramid of Pain: the next version may
+       change the string. Hangs off the 4104 base and the two built-in children that can shadow it (L1-07). -->
+  <rule id="103630" level="12">
+    <if_sid>91802, 91837, 91809</if_sid>
+    <field name="win.eventdata.scriptBlockText" type="pcre2">(?i)(-useragent|useragent\s*=|user-agent)[^\n]{0,80}devicesync/\d</field>
+    <description>L3-06: PowerShell script block with the DeviceSync user agent on $(win.system.computer) (VX-217 / SR-2027-14)</description>
+    <mitre>
+      <id>T1071.001</id>
+      <id>T1059.001</id>
+    </mitre>
+    <group>l306_vx217,</group>
+  </rule>
+
+  <!-- 4698 child of L1-07 101725: task repeating every 10 minutes (PT10M), running as SYSTEM (S-1-5-18), with an
+       action under \AppData\. The shape of DeviceSync 2.1 and 2.3 whatever the task name. Built-in Windows tasks
+       with PT10M do not run from a user profile. Whether TaskContent arrives XML-escaped is not verified (L1-07
+       10.4), so the lookaheads search the whole content. -->
+  <rule id="103631" level="13">
+    <if_sid>101725</if_sid>
+    <field name="win.eventdata.taskContent" type="pcre2">(?i)^(?=[\s\S]*PT10M)(?=[\s\S]*S-1-5-18)(?=[\s\S]*\\appdata\\)</field>
+    <description>L3-06: task $(win.eventdata.taskName) runs a user-profile file every 10 minutes as SYSTEM on $(win.system.computer) (created by $(win.eventdata.subjectUserName))</description>
+    <mitre>
+      <id>T1053.005</id>
+      <id>T1036.004</id>
+    </mitre>
+    <group>l306_vx217,</group>
+  </rule>
+
+</group>

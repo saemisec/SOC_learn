@@ -1,0 +1,61 @@
+<!--
+  L2-05 : Network forensics - Wazuh rules (ID range 102500-102599)
+
+  Two detections that protect the EVIDENCE SOURCES of this chapter, not the attack itself:
+    102500  MikroTik configuration change that mentions traffic-flow (flow export turned off or retargeted)
+    102501  Wazuh agent on SRV-LNX01 reports it was stopped (the first event of INC-2027-005)
+    102502  same for any agent in the "linux" group named srv-* (template for other servers)
+
+  Built for Wazuh 4.14.11 (XML rules). Wazuh 5.x uses a new engine; these do not carry over as they are.
+  Install on the manager (10.10.10.50):
+    cp L2-05-wazuh-rules.xml /var/ossec/etc/rules/ && chown wazuh:wazuh /var/ossec/etc/rules/L2-05-wazuh-rules.xml
+    chmod 660 /var/ossec/etc/rules/L2-05-wazuh-rules.xml
+    /var/ossec/bin/wazuh-analysisd -t && systemctl restart wazuh-manager
+  Test with /var/ossec/bin/wazuh-logtest and the sample lines below.
+
+  NOT verified on a live manager (chapter 10.4):
+  - the exact RouterOS wording of configuration-change lines ("... changed by admin"); the regex is broad on purpose
+  - that RouterOS sends those lines once topic "system" is forwarded (L2-05-mikrotik-traffic-flow.rsc step 4)
+  - built-in rule 506 = "Wazuh agent stopped." and the agent name appearing in the alert text it matches
+  ATT&CK v20.1: T1685 Disable or Modify Tools (tactic TA0112 Defense Impairment). Older rule sets use T1562.001.
+-->
+<group name="l205,network_forensics,">
+
+  <!-- Sample (expected shape, NOT captured):
+  Feb  4 21:46:58 MikroTik system,info traffic flow settings changed by admin
+  Feb  4 21:46:59 MikroTik system,info traffic flow target removed by admin
+  -->
+  <rule id="102500" level="10">
+    <match type="pcre2">(?i)traffic[ -]?flow\b.*\b(changed|removed|disabled|added)\s+by\s+\S+</match>
+    <description>L2-05: MikroTik traffic-flow configuration changed - flow evidence may stop or go elsewhere</description>
+    <mitre>
+      <id>T1685</id>
+    </mitre>
+    <group>l205_evidence_source,config_changed,</group>
+  </rule>
+
+  <!-- 506 is the built-in "Wazuh agent stopped." event. A server agent stopping outside a change window is an
+       incident lead in itself: attackers stop agents before acting (INC-2027-005, 21:47:31Z). -->
+  <!-- parent: any server agent (name srv-*) stopped -->
+  <rule id="102502" level="10">
+    <if_sid>506</if_sid>
+    <match type="pcre2">(?i)\bsrv-[a-z0-9-]+</match>
+    <description>L2-05: Wazuh agent on a server (srv-*) was stopped</description>
+    <mitre>
+      <id>T1685</id>
+    </mitre>
+    <group>l205_evidence_source,agent_stopped,</group>
+  </rule>
+
+  <!-- child: the specific server of this chapter, higher level -->
+  <rule id="102501" level="12">
+    <if_sid>102502</if_sid>
+    <match type="pcre2">(?i)\bsrv-lnx01\b</match>
+    <description>L2-05: Wazuh agent on SRV-LNX01 was stopped - host telemetry is now blind, start network evidence</description>
+    <mitre>
+      <id>T1685</id>
+    </mitre>
+    <group>l205_evidence_source,agent_stopped,</group>
+  </rule>
+
+</group>

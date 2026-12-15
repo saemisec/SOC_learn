@@ -1,0 +1,152 @@
+# L2-05 : Network forensics - Sigma rules for Zeek logs
+#
+# Spec: Sigma specification 2.1.0 (2025-08-02). Numeric modifiers lt/lte/gt/gte and the "cidr" modifier are from
+# the modifiers appendix; correlation types event_count / value_count / value_sum are in the correlation spec
+# (value_sum was added in 2.1.0 - many backends do not support it yet; check yours with sigma-cli before relying on it).
+# Logsource: product zeek with service dns is in the Sigma taxonomy appendix. "service: conn" is NOT listed there;
+# it is used here as the conventional name - map it in your backend pipeline (for Security Onion: event.dataset:conn).
+# Field names are Zeek's original names (id.orig_h, orig_bytes ...). Security Onion renames them to ECS-like names
+# (source.ip, client.bytes?) - check the real names in Hunt before converting; not verified for 2.4.211.
+# ATT&CK v20.1. Not tested with a backend by the author.
+#
+# Rule order: 1 dns long label -> 2 correlation (burst of 1) -> 3 large outbound session -> 4 correlation (sum per pair)
+#             -> 5 inbound session where the internal server sent a lot
+title: Zeek DNS Query With Long Hex Label
+id: 4f6c2b1e-2a5d-4c0e-9b7a-1d2e3f405001
+name: l205_zeek_dns_long_hex_label
+status: experimental
+description: |
+  A DNS query whose name contains one label of 40 to 63 hex characters. Typical of data encoded into DNS
+  (tunneling, exfiltration over DNS). Each event alone is weak; rule l205_zeek_dns_tunnel_burst correlates them.
+references:
+  - Chapter L2-05 section 3.8
+author: SOC handbook L2-05
+date: 2026-12-13
+tags:
+  - attack.command-and-control
+  - attack.t1071.004
+  - attack.t1572
+logsource:
+  product: zeek
+  service: dns
+detection:
+  selection:
+    query|re: '(^|\.)[0-9a-fA-F]{40,63}\.'
+  condition: selection
+falsepositives:
+  - Security products that put file hashes into DNS lookups (reputation services)
+  - DKIM selectors and some CDN or telemetry names
+level: low
+---
+title: Zeek DNS Tunnel Burst From One Client
+id: 4f6c2b1e-2a5d-4c0e-9b7a-1d2e3f405002
+status: experimental
+description: More than 50 long-hex-label queries from the same client within 10 minutes.
+author: SOC handbook L2-05
+date: 2026-12-13
+correlation:
+  type: event_count
+  rules:
+    - l205_zeek_dns_long_hex_label
+  group-by:
+    - id.orig_h
+  timespan: 10m
+  condition:
+    gte: 50
+falsepositives:
+  - A resolver (DC01) that forwards for many clients - group by client and check id.orig_h is not a DNS server
+level: high
+---
+title: Zeek Large Outbound Session From Server Segment
+id: 4f6c2b1e-2a5d-4c0e-9b7a-1d2e3f405003
+name: l205_zeek_conn_large_outbound
+status: experimental
+description: |
+  One connection in which an internal server sent more than 4 MB of payload to an address outside the LAN.
+  orig_bytes comes from TCP sequence numbers (Zeek docs) - good enough for "how much", not byte-exact.
+tags:
+  - attack.exfiltration
+  - attack.t1041
+  - attack.t1048
+logsource:
+  product: zeek
+  service: conn
+detection:
+  selection:
+    id.orig_h|cidr: '10.10.10.0/24'
+    orig_bytes|gt: 4000000
+  internal_dst:
+    id.resp_h|cidr: '10.10.10.0/24'
+  servers:
+    id.orig_h:
+      - '10.10.10.30'   # SRV-LNX01
+      - '10.10.10.10'   # DC01
+      - '10.10.10.15'   # EX01 (L1-04)
+  condition: selection and servers and not internal_dst
+falsepositives:
+  - Backups and replication to an external site; patch mirrors; log shipping - list them by destination
+level: medium
+---
+title: Zeek Sum Of Outbound Bytes Per Pair Above 50 MB In One Hour
+id: 4f6c2b1e-2a5d-4c0e-9b7a-1d2e3f405004
+status: experimental
+description: |
+  Catches chunked exfiltration (T1030) where no single session is large: the SUM of orig_bytes per
+  internal source and external destination within one hour. Needs a backend that supports value_sum (Sigma 2.1).
+author: SOC handbook L2-05
+date: 2026-12-13
+correlation:
+  type: value_sum
+  rules:
+    - l205_zeek_conn_any_outbound
+  group-by:
+    - id.orig_h
+    - id.resp_h
+  timespan: 1h
+  condition:
+    field: orig_bytes
+    gte: 50000000
+tags:
+  - attack.exfiltration
+  - attack.t1030
+level: high
+---
+title: Zeek Any Outbound Session From Internal Host (base for value_sum)
+id: 4f6c2b1e-2a5d-4c0e-9b7a-1d2e3f405005
+name: l205_zeek_conn_any_outbound
+status: experimental
+description: Base rule only, not meant to alert on its own.
+logsource:
+  product: zeek
+  service: conn
+detection:
+  selection:
+    id.orig_h|cidr: '10.10.10.0/24'
+    orig_bytes|gt: 0
+  internal_dst:
+    id.resp_h|cidr: '10.10.10.0/24'
+  condition: selection and not internal_dst
+level: informational
+---
+title: Zeek Inbound Session Where Internal Host Sent More Than 10 MB
+id: 4f6c2b1e-2a5d-4c0e-9b7a-1d2e3f405006
+status: experimental
+description: |
+  Exfiltration does not need an outbound connection. An attacker connected IN (SSH, SMB, RDP, a webshell)
+  can pull data: then the bytes leaving are resp_bytes of an inbound session. Most exfil hunts only sum orig_bytes.
+tags:
+  - attack.exfiltration
+  - attack.t1041
+logsource:
+  product: zeek
+  service: conn
+detection:
+  selection:
+    id.resp_h|cidr: '10.10.10.0/24'
+    resp_bytes|gt: 10000000
+  internal_src:
+    id.orig_h|cidr: '10.10.10.0/24'
+  condition: selection and not internal_src
+falsepositives:
+  - Published services (web, VPN) - restrict to hosts that should not serve outsiders
+level: medium

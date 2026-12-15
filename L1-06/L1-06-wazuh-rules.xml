@@ -1,0 +1,116 @@
+<!--
+  L1-06 : Threat intelligence for triage
+  Feed-hit rules: FW01 (OPNsense filterlog via the built-in pf decoder) and Sysmon 3 / 22, matched against
+  CDB lists built by L1-06-feed-to-cdb.py.
+
+  Rule ID range used by L1-06: 101600-101699 (L1-05 uses 101500-101599).
+  Rules written: 101600-101604 (FW01), 101610-101612 (Sysmon).
+
+  Lists (declare them in /var/ossec/etc/ossec.conf, inside the existing <ruleset>; see L1-06-wazuh-ossec-lists.xml):
+    etc/lists/l106/l106-ip-high      confidence >= 75, not expired, not allowlisted, not demoted
+    etc/lists/l106/l106-ip-low       everything else that survived validation
+    etc/lists/l106/l106-domain-high
+    etc/lists/l106/l106-domain-low
+  CDB lists are compiled when wazuh-analysisd starts: restart the manager after every list change.
+
+  Install on the Wazuh manager (10.10.10.50), root:
+    cp L1-06-wazuh-rules.xml /var/ossec/etc/rules/
+    chown wazuh:wazuh /var/ossec/etc/rules/L1-06-wazuh-rules.xml && chmod 660 /var/ossec/etc/rules/L1-06-wazuh-rules.xml
+    /var/ossec/bin/wazuh-analysisd -t && systemctl restart wazuh-manager
+
+  Built against the Wazuh 4.14.11 ruleset. Built-in parents used (re-check after every upgrade):
+    87700  pfSense/OPNsense "pf" decoder, parent rule (level 0)            (same as L1-02)
+    87701  child of 87700, block event (has no_log)                        (same as L1-02 and L1-03)
+    sysmon_event3      group of the built-in Sysmon event 3 rules           (name not verified, chapter 10.4)
+    sysmon_event_22    group of the built-in Sysmon event 22 rules          (name not verified, same as L1-05)
+
+  Shadowing (L1-02 section 2.6): block rules hang off 87701, pass rules off 87700. A rule under 87700 is never
+  evaluated for block lines, because 87701 matches them first.
+  Coexistence with L1-03 canary 101303 (child of 87701, dstport 65001): both are children of 87701. 101600/101602
+  only match when the destination is in a feed list, so 101303 should still win for the canary. Prove it by
+  running the L1-03 canary after installing this file (chapter section 3.6).
+
+  Field names in <list field="...">: the eventchannel rules use win.eventdata.* exactly like the <field> options
+  of L1-02 and L1-03. Community reports mention data.win.eventdata.* for list lookups. If wazuh-logtest does not
+  reach 101610-101612, try the data. prefix (chapter section 10.4, item 7).
+
+  ATT&CK: no <mitre> on purpose. A feed hit is a claim about an indicator, not an observed technique
+  (chapter section 2.14). ATT&CK version used in this chapter: v20.1.
+-->
+
+<!-- ============================ FW01 : feed IP hits ============================ -->
+<group name="local,l106,threat_intel,firewall,feed_hit,">
+
+  <!-- Outbound attempt from the LAN to a high-confidence feed IP, blocked by FW01 (default deny or explicit).
+       Blocked outbound is still a question: something inside tried to leave (chapter section 6.1). -->
+  <rule id="101600" level="10">
+    <if_sid>87701</if_sid>
+    <srcip>10.10.10.0/24</srcip>
+    <list field="dstip" lookup="address_match_key">etc/lists/l106/l106-ip-high</list>
+    <description>L1-06: LAN host $(srcip) tried high-confidence feed IP $(dstip):$(dstport) (blocked by FW01)</description>
+  </rule>
+
+  <!-- Same, but the connection was allowed. Only possible where a pass rule logs (e.g. L1-06-ENRICH-OUT for
+       SRV-LNX01, or a production network with egress). -->
+  <rule id="101601" level="12">
+    <if_sid>87700</if_sid>
+    <action>pass</action>
+    <srcip>10.10.10.0/24</srcip>
+    <list field="dstip" lookup="address_match_key">etc/lists/l106/l106-ip-high</list>
+    <description>L1-06: LAN host $(srcip) connected to high-confidence feed IP $(dstip):$(dstport) (passed FW01)</description>
+  </rule>
+
+  <!-- Low-confidence list: context for the analyst, not a queue item on its own. -->
+  <rule id="101602" level="5">
+    <if_sid>87701</if_sid>
+    <srcip>10.10.10.0/24</srcip>
+    <list field="dstip" lookup="address_match_key">etc/lists/l106/l106-ip-low</list>
+    <description>L1-06: LAN host $(srcip) tried low-confidence feed IP $(dstip):$(dstport) (blocked by FW01)</description>
+  </rule>
+
+  <rule id="101603" level="7">
+    <if_sid>87700</if_sid>
+    <action>pass</action>
+    <srcip>10.10.10.0/24</srcip>
+    <list field="dstip" lookup="address_match_key">etc/lists/l106/l106-ip-low</list>
+    <description>L1-06: LAN host $(srcip) connected to low-confidence feed IP $(dstip):$(dstport) (passed FW01)</description>
+  </rule>
+
+  <!-- Inbound from a high-confidence feed IP, blocked. Internet noise: indexed (level 4 >= log_alert_level 3)
+       for pivots, kept out of the triage queue by its level. A correlation rule (pass or login from the same IP
+       after this) is the useful follow-up; see exam question 19. -->
+  <rule id="101604" level="4">
+    <if_sid>87701</if_sid>
+    <list field="srcip" lookup="address_match_key">etc/lists/l106/l106-ip-high</list>
+    <description>L1-06: FW01 blocked inbound from high-confidence feed IP $(srcip) to $(dstip):$(dstport)</description>
+  </rule>
+
+</group>
+
+<!-- ============================ Sysmon : feed IP and domain hits ============================ -->
+<group name="local,l106,threat_intel,sysmon,feed_hit,">
+
+  <!-- Sysmon event 3: a process connected to a high-confidence feed IP. Has the process and the user,
+       which FW01 never has. Whether Sysmon logs attempts that never got a SYN-ACK is not verified (10.4). -->
+  <rule id="101610" level="10">
+    <if_group>sysmon_event3</if_group>
+    <list field="win.eventdata.destinationIp" lookup="address_match_key">etc/lists/l106/l106-ip-high</list>
+    <description>L1-06: $(win.eventdata.image) on $(win.system.computer) connected to high-confidence feed IP $(win.eventdata.destinationIp):$(win.eventdata.destinationPort)</description>
+  </rule>
+
+  <!-- Sysmon event 22: DNS query for a high-confidence feed domain. match_key is an exact match on the whole
+       queryName: sub.domain.example does NOT match a key domain.example (chapter section 5). Failed queries
+       (NXDOMAIN, QueryStatus 9003) match too: the host tried, even if the name did not resolve. -->
+  <rule id="101611" level="10">
+    <if_group>sysmon_event_22</if_group>
+    <list field="win.eventdata.queryName" lookup="match_key">etc/lists/l106/l106-domain-high</list>
+    <description>L1-06: DNS query for high-confidence feed domain $(win.eventdata.queryName) by $(win.eventdata.image) on $(win.system.computer)</description>
+  </rule>
+
+  <rule id="101612" level="5">
+    <if_group>sysmon_event_22</if_group>
+    <list field="win.eventdata.queryName" lookup="match_key">etc/lists/l106/l106-domain-low</list>
+    <description>L1-06: DNS query for low-confidence feed domain $(win.eventdata.queryName) by $(win.eventdata.image) on $(win.system.computer)</description>
+  </rule>
+
+</group>

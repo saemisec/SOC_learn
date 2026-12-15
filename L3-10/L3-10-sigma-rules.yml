@@ -1,0 +1,189 @@
+# L3-10 : Sigma rules for the tickets T-2301..T-2312.
+# Use: backtests and hunts on wazuh-archives-* through the L3-02 pipeline, and as the reference logic of the
+# Wazuh rules in L3-10-wazuh-rules.xml.
+# BEFORE converting, run L3-10-check-sigma-fields.py: the L3-02 pipeline (pySigma 2.4.0) does NOT map
+# ScriptBlockText, ImageLoaded, Signed, Destination, and adds no condition for ps_script, image_load or wmi_event.
+# Unmapped fields pass through with their Sigma name and match nothing in Wazuh indices (ticket T-2303).
+#   sigma check L3-10-sigma-rules.yml
+#   python3 L3-10-check-sigma-fields.py --pipeline pipelines/L3-02-pysigma-wazuh-pipeline.yml L3-10-sigma-rules.yml
+#   sigma convert -t opensearch -p pipelines/L3-02-pysigma-wazuh-pipeline.yml L3-10-sigma-rules.yml
+# Every rule has a positive control in "falsepositives"/"description": run the converted query on the known
+# event first. A hunt without a positive control is not a hunt.
+# Not executed in the writing environment.
+
+title: DeviceSync user agent in PowerShell script block (case-insensitive, hunt r1)
+id: d3b10a10-3100-4c10-9a10-310100000001
+status: experimental
+description: >
+  Corrected version of the HR-2027-031 hunt copy (T-2303). Regex with (?i) because PowerShell parameter names are
+  case-insensitive (-useragent, -UserAgent). Positive control: EP-2027-02 S03, WS01, 2027-10-06T10:14:24Z.
+  Blind to string concatenation and Base64; state that in the hunt report.
+references:
+  - L3-06 rule 103630
+author: L3-10
+date: 2027-10-06
+tags:
+  - attack.command-and-control
+  - attack.t1071.001
+  - attack.execution
+  - attack.t1059.001
+logsource:
+  product: windows
+  category: ps_script
+detection:
+  selection:
+    EventID: 4104
+    ScriptBlockText|re: '(?i)(-useragent|useragent\s*=|user-agent)[^\n]{0,80}devicesync/\d'
+  condition: selection
+falsepositives:
+  - Purple-team emulation with an L303-EMU marker (check rule 103300 on the same host within 1 minute)
+level: high
+---
+title: curl upload option
+id: d3b10a10-3100-4c10-9a10-310100000002
+status: experimental
+description: curl.exe started with an upload option (T-2305). -T is case-sensitive in curl, so the |cased modifier is used for it.
+author: L3-10
+date: 2027-11-03
+tags:
+  - attack.exfiltration
+  - attack.t1048.002
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  selection_img:
+    - Image|endswith: '\curl.exe'
+    - OriginalFileName: 'curl.exe'
+  selection_upload_cased:
+    CommandLine|cased|contains:
+      - ' -T '
+      - ' -F '
+  selection_upload:
+    CommandLine|contains:
+      - ' --upload-file'
+      - ' --form'
+      - ' --data-binary @'
+      - ' -d @'
+  condition: selection_img and (selection_upload_cased or selection_upload)
+falsepositives:
+  - Developers uploading build artifacts from workstations (scope by host group, do not retire the rule; lesson of 103110)
+level: high
+---
+title: ntdsutil IFM started through WMI or WinRM
+id: d3b10a10-3100-4c10-9a10-310100000003
+status: experimental
+description: Active Directory database copy (IFM) whose parent is the WMI provider host or the WinRM plug-in host (T-2305).
+author: L3-10
+date: 2027-11-03
+tags:
+  - attack.credential-access
+  - attack.t1003.003
+  - attack.execution
+  - attack.t1047
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  selection:
+    Image|endswith: '\ntdsutil.exe'
+    CommandLine|contains: 'ifm'
+    ParentImage|endswith:
+      - '\WmiPrvSE.exe'
+      - '\wsmprovhost.exe'
+  condition: selection
+falsepositives:
+  - Remote DC backup tooling that uses IFM through WinRM (should be in the change calendar)
+level: critical
+---
+title: Unsigned system-named DLL loaded from the user profile by a user-profile executable
+id: d3b10a10-3100-4c10-9a10-310100000004
+status: experimental
+description: DLL sideloading shape of T-2306. Needs Sysmon 7 (ImageLoad) collection for user-writable paths.
+author: L3-10
+date: 2027-11-10
+tags:
+  - attack.persistence
+  - attack.privilege-escalation
+  - attack.defense-evasion
+  - attack.t1574.001
+logsource:
+  product: windows
+  category: image_load
+detection:
+  selection:
+    Image|startswith: 'C:\Users\'
+    ImageLoaded|startswith: 'C:\Users\'
+    ImageLoaded|endswith:
+      - '\version.dll'
+      - '\winhttp.dll'
+      - '\dbghelp.dll'
+      - '\dbgcore.dll'
+      - '\wtsapi32.dll'
+      - '\uxtheme.dll'
+      - '\cryptbase.dll'
+      - '\dwmapi.dll'
+      - '\winmm.dll'
+      - '\userenv.dll'
+      - '\secur32.dll'
+      - '\msimg32.dll'
+      - '\amsi.dll'
+    Signed: 'false'
+  condition: selection
+falsepositives:
+  - Portable applications that ship their own copy of a redistributable DLL (verify against the vendor package)
+level: high
+---
+title: WMI permanent event consumer running an interpreter
+id: d3b10a10-3100-4c10-9a10-310100000005
+status: experimental
+description: Sysmon 20 consumer whose destination is PowerShell, an encoded command or a writable path (T-2307).
+author: L3-10
+date: 2027-11-09
+tags:
+  - attack.persistence
+  - attack.t1546.003
+logsource:
+  product: windows
+  category: wmi_event
+detection:
+  selection:
+    EventID: 20
+    Destination|contains:
+      - 'powershell'
+      - 'pwsh'
+      - ' -enc'
+      - 'mshta'
+      - 'rundll32'
+      - '\ProgramData\'
+      - '\AppData\'
+  condition: selection
+falsepositives:
+  - Management agents that register consumers (name them exactly in a filter with an owner and an expiry, never by user only)
+level: high
+---
+title: Group Policy Preferences scheduled task written in SYSVOL
+id: d3b10a10-3100-4c10-9a10-310100000006
+status: experimental
+description: ScheduledTasks.xml created or changed under a GPO folder on a DC (T-2311).
+author: L3-10
+date: 2027-12-06
+tags:
+  - attack.privilege-escalation
+  - attack.t1484.001
+  - attack.execution
+  - attack.t1053.005
+logsource:
+  product: windows
+  category: file_event
+detection:
+  selection:
+    TargetFilename|contains|all:
+      - '\SYSVOL\'
+      - '\Policies\'
+      - '\Preferences\ScheduledTasks\'
+    TargetFilename|endswith: '\ScheduledTasks.xml'
+  condition: selection
+falsepositives:
+  - GPO changes inside an approved change (check the calendar and the account)
+level: high

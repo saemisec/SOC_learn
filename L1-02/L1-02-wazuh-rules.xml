@@ -1,0 +1,203 @@
+<!--
+  L1-02 : SIEM and the log pipeline
+  Custom Wazuh rules for: MikroTik firewall and logins, FW01 (OPNsense) blocks, SIEM heartbeat,
+  and two items deferred from L1-01 (success-after-failures on Windows, and the mimikatz rule fix).
+
+  Rule ID range used by L1-02: 101200-101299.
+  Note on IDs: L1-01 mentioned a hypothetical rule "100210 Possible Mimikatz execution". 100210 is
+  already used by BASE-02 (BASE-02-wazuh-rules.xml). The corrected rule in this file is 101220/101221.
+  The hypothetical 100210 was never written to disk; do not create it.
+
+  Install on the Wazuh manager (10.10.10.50), together with L1-02-wazuh-decoders.xml:
+    cp L1-02-wazuh-rules.xml /var/ossec/etc/rules/
+    chown wazuh:wazuh /var/ossec/etc/rules/L1-02-wazuh-rules.xml && chmod 660 /var/ossec/etc/rules/L1-02-wazuh-rules.xml
+    /var/ossec/bin/wazuh-analysisd -t && systemctl restart wazuh-manager
+
+  Built against the Wazuh 4.14.11 ruleset. Built-in IDs used as parents (re-check after every upgrade):
+    87700  pfSense/OPNsense "pf" decoder, parent rule (level 0)            (community-confirmed, see chapter)
+    87701  child of 87700, firewall block/drop event (has no_log)          (community-confirmed, see chapter)
+    60204  Multiple Windows Logon Failures (group authentication_failures) (from L1-01)
+    61603  Sysmon event 1 (level 0, group sysmon_event1)                   (from BASE-01)
+    61618  Sysmon event 1, image contains svchost.exe (shadows sysmon_event1 children for svchost)
+
+  Lesson built into this file (chapter 4, the scenario): a custom rule that hangs off a parent
+  (if_sid 87700) is never evaluated for events that a built-in sibling child (87701) already matched.
+  Hang the custom rule off the most specific built-in rule that matches your event.
+  Always confirm the chain with: /var/ossec/bin/wazuh-logtest -v
+
+  ATT&CK version used for <mitre> IDs: v20.1.
+-->
+
+<!-- ============================ MikroTik firewall ============================ -->
+<group name="local,l102,mikrotik,firewall,">
+
+  <rule id="101200" level="0">
+    <decoded_as>mikrotik-fw</decoded_as>
+    <description>L1-02: MikroTik firewall log entry (grouping rule)</description>
+  </rule>
+
+  <!-- LAB visibility: every new forwarded connection from the attacker segment. Remove or lower in production. -->
+  <rule id="101201" level="3">
+    <if_sid>101200</if_sid>
+    <field name="chain">^forward$</field>
+    <srcip>10.10.99.0/24</srcip>
+    <description>L1-02: MikroTik forward from attacker segment $(srcip):$(srcport) -> $(dstip):$(dstport) $(protocol)</description>
+    <group>lab_only,</group>
+  </rule>
+
+  <!-- 15 new connections from one source to different destination ports in 60 s -->
+  <rule id="101202" level="10" frequency="15" timeframe="60" ignore="120">
+    <if_matched_sid>101201</if_matched_sid>
+    <same_srcip />
+    <different_dstport />
+    <description>L1-02: possible port scan from $(srcip) through MikroTik (15 ports in 60 s)</description>
+    <mitre>
+      <id>T1046</id>
+    </mitre>
+    <group>recon,</group>
+  </rule>
+
+</group>
+
+<!-- ============================ MikroTik logins ============================ -->
+<group name="local,l102,mikrotik,authentication,">
+
+  <rule id="101205" level="5">
+    <decoded_as>mikrotik-login-fail</decoded_as>
+    <description>L1-02: MikroTik login failure for $(dstuser) from $(srcip) via $(login_service)</description>
+    <group>authentication_failed,authentication_failures,</group>
+  </rule>
+
+  <rule id="101206" level="10" frequency="5" timeframe="120" ignore="60">
+    <if_matched_sid>101205</if_matched_sid>
+    <same_srcip />
+    <description>L1-02: MikroTik brute force from $(srcip) (5 failures in 120 s)</description>
+    <mitre>
+      <id>T1110.001</id>
+    </mitre>
+  </rule>
+
+  <rule id="101207" level="3">
+    <decoded_as>mikrotik-login-ok</decoded_as>
+    <description>L1-02: MikroTik login success for $(dstuser) from $(srcip) via $(login_service)</description>
+    <group>authentication_success,</group>
+  </rule>
+
+  <!-- success from the same IP within 10 minutes after the brute-force rule fired -->
+  <rule id="101208" level="12" timeframe="600">
+    <if_sid>101207</if_sid>
+    <if_matched_sid>101206</if_matched_sid>
+    <same_srcip />
+    <description>L1-02: MikroTik login success for $(dstuser) from $(srcip) after brute force</description>
+    <mitre>
+      <id>T1110.001</id>
+      <id>T1078</id>
+    </mitre>
+  </rule>
+
+  <!-- any successful router login from the attacker segment is wrong in this lab -->
+  <rule id="101209" level="12">
+    <if_sid>101207</if_sid>
+    <srcip>10.10.99.0/24</srcip>
+    <description>L1-02: MikroTik login from attacker segment: $(dstuser) from $(srcip)</description>
+    <mitre>
+      <id>T1078</id>
+    </mitre>
+  </rule>
+
+</group>
+
+<!-- ============================ Windows (deferred from L1-01) ============================ -->
+<group name="local,l102,windows,windows_security,authentication,">
+
+  <!-- L1-01 section 3.4: the real event (4624 from 10.10.99.5) was level 3 and nobody saw it.
+       Built-in 40112 (failures followed by success) uses same_source_ip, and Windows eventchannel
+       events carry the address in win.eventdata.ipAddress, not in the static srcip field, so 40112
+       does not correlate them (verify in your build). This rule compares the Windows field directly. -->
+  <rule id="101210" level="12" timeframe="300">
+    <if_group>authentication_success</if_group>
+    <if_matched_sid>60204</if_matched_sid>
+    <field name="win.system.eventID">^4624$</field>
+    <field name="win.eventdata.logonType">^(3|10)$</field>
+    <same_field>win.eventdata.ipAddress</same_field>
+    <description>L1-02: successful logon for $(win.eventdata.targetUserName) from $(win.eventdata.ipAddress) after multiple failures (60204)</description>
+    <mitre>
+      <id>T1110.001</id>
+      <id>T1078.002</id>
+    </mitre>
+  </rule>
+
+</group>
+
+<!-- L1-01 section 3.5 (A2): the old rule matched the word "mimikatz" anywhere in the command line and
+     fired on notepad opening "mimikatz-detection-notes.txt". These match what ran, not what was typed. -->
+<group name="local,l102,windows,sysmon,credential_access,">
+
+  <!-- PE header name survives renaming; image name alone does not.
+       Same shadowing risk as in the scenario: the built-in Sysmon rules (0800-sysmon_id_1.xml, 92xxx IDs)
+       also hang off sysmon_event1. If one of them matches the same event first, these children are not
+       evaluated. Test with: wazuh-logtest -v (or the logtest API) and read which rule wins. -->
+
+  <rule id="101220" level="13">
+    <if_sid>61603, 61618</if_sid>
+    <field name="win.eventdata.originalFileName" type="pcre2">(?i)^mimikatz\.exe$</field>
+    <description>L1-02: Mimikatz executed (OriginalFileName) as $(win.eventdata.image) by $(win.eventdata.user)</description>
+    <mitre>
+      <id>T1003.001</id>
+    </mitre>
+  </rule>
+
+  <!-- module::command syntax typed on the command line, whatever the binary is called -->
+  <rule id="101221" level="12">
+    <if_sid>61603, 61618</if_sid>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)\b(sekurlsa|lsadump|kerberos|crypto|dpapi)::\w+</field>
+    <field name="win.eventdata.image" type="pcre2" negate="yes">(?i)\\(notepad|wordpad|code|notepad\+\+)\.exe$</field>
+    <description>L1-02: Mimikatz-style module command line in $(win.eventdata.image): $(win.eventdata.commandLine)</description>
+    <mitre>
+      <id>T1003</id>
+    </mitre>
+  </rule>
+
+</group>
+
+<!-- ============================ FW01 (OPNsense filterlog via built-in pf decoder) ============================ -->
+<group name="local,l102,opnsense,firewall,">
+
+  <!-- Hang off 87701 (the block child), NOT off 87700. See the scenario in chapter section 4. -->
+  <rule id="101230" level="3">
+    <if_sid>87701</if_sid>
+    <srcip>10.10.99.0/24</srcip>
+    <description>L1-02: FW01 blocked $(srcip) -> $(dstip):$(dstport) (attacker segment)</description>
+    <group>lab_only,</group>
+  </rule>
+
+  <rule id="101231" level="10" frequency="20" timeframe="60" ignore="120">
+    <if_matched_sid>101230</if_matched_sid>
+    <same_srcip />
+    <description>L1-02: FW01 burst of blocked connections from $(srcip) (20 in 60 s)</description>
+    <mitre>
+      <id>T1046</id>
+    </mitre>
+  </rule>
+
+  <!-- The broken rule from the scenario, kept here ONLY as a commented example. Do not enable.
+  <rule id="101239" level="10">
+    <if_sid>87700</if_sid>
+    <srcip>10.10.99.0/24</srcip>
+    <description>FW01: blocked traffic from attacker segment</description>
+  </rule>
+  -->
+
+</group>
+
+<!-- ============================ Pipeline health ============================ -->
+<group name="local,l102,siem_health,">
+
+  <!-- Heartbeat must reach the indexer: level 3 so it is written to alerts.json and indexed.
+       L1-02-source-silence-check.py looks for the last 101260 per data.hb_source. -->
+  <rule id="101260" level="3">
+    <decoded_as>siem-heartbeat</decoded_as>
+    <description>L1-02: SIEM heartbeat from $(hb_source)</description>
+  </rule>
+
+</group>

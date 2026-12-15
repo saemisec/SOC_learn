@@ -1,0 +1,111 @@
+<!--
+  L3-08 : SOC engineering and architecture
+  SOC health and validation-marker rules (chapter sections 3.8 and 3.9, use cases UC-011 and UC-012).
+
+  Rule ID range used by L3-08: 103800-103899.
+  Earlier ranges: BASE-05 1005xx, L1-02 1012xx, L1-03 1013xx, L1-04 1014xx, L1-05 1015xx, L1-06 1016xx,
+  L1-07 1017xx, L2-01 1021xx, L2-02 1022xx, L2-05 1025xx, L2-06 1026xx.
+
+  Why these rules exist: an architecture is only as good as its knowledge of its own blind time.
+    - 103800/103801/103804  a crown-jewel agent disconnected or stopped, or many agents dropped at once
+    - 103802/103803/103805  the agent could not ship events fast enough: a window with lost telemetry
+    - 103810                marker of an authorized use-case test, so test alerts can be excluded from metrics
+
+  Install on the Wazuh manager (10.10.10.50), root:
+    cp L3-08-wazuh-rules.xml /var/ossec/etc/rules/
+    chown wazuh:wazuh /var/ossec/etc/rules/L3-08-wazuh-rules.xml && chmod 660 /var/ossec/etc/rules/L3-08-wazuh-rules.xml
+    /var/ossec/bin/wazuh-analysisd -t && systemctl restart wazuh-manager
+
+  Built against the Wazuh 4.14.11 ruleset. Built-in parents (0015-ossec_rules.xml), re-check after every upgrade:
+    grep -n 'rule id="50[46]"\|rule id="20[2-5]"' /var/ossec/ruleset/rules/0015-ossec_rules.xml
+    504  agent disconnected (level 3)          506  agent stopped (level 3)
+    202  agent buffer 90% full                 203  buffer full, events may be lost
+    204  buffer flooded                        205  buffer back to normal
+    61603, 61618  Sysmon event 1 (same parents as L1-02 101220/101221 and L1-03 101300)
+  202-205 are documented on the Wazuh "agent queue / anti-flooding" page. 504 and 506 are confirmed only by
+  community posts that quote the ruleset file: open 0015-ossec_rules.xml and check before installing.
+
+  SHADOWING (read this before you edit 103801):
+    L2-02 rule 102240 is an unconditional child of 506 ("Wazuh agent stopped on an endpoint", level 10).
+    Rule files load in alphabetical order, so 102240 is evaluated before any later child of 506, and in my
+    understanding the first matching sibling wins. A child of 506 in this file would never fire.
+    That is why 103801 hangs under 102240. If L2-02 rules are NOT installed on your manager, change
+    <if_sid>102240</if_sid> to <if_sid>506</if_sid>. Confirm with wazuh-logtest or a real stop (chapter 3.8).
+    The same mechanism probably shadows L2-05 rule 102502 (also a child of 506): see chapter section 10.4.
+
+  CROWN JEWEL LIST (edit in rules 103800 and 103801): DC01 and EX01 in the lab. In a client project this is
+  the asset list signed in the SOC charter (chapter section 3.3), not a guess of the engineer.
+  The exact text of the 504/506 log line (how the agent name is written) is not verified. The rules match
+  the host name as a whole word anywhere in the log.
+
+  ATT&CK version for <mitre> IDs: v20.1. T1685 = Disable or Modify Tools (tactic TA0112 Defense Impairment).
+  An agent that stops is usually a reboot. The mapping says what the worst case is, not what happened.
+-->
+
+<group name="local,l308,soc_health,">
+
+  <rule id="103800" level="10">
+    <if_sid>504</if_sid>
+    <match type="pcre2">(?i)\b(DC01|EX01)\b</match>
+    <description>L3-08: crown-jewel agent disconnected - blind time has started, find out why (UC-011)</description>
+    <mitre>
+      <id>T1685</id>
+    </mitre>
+  </rule>
+
+  <!-- Parent 102240 (L2-02) instead of 506: see SHADOWING above. Level 12, above 102240 (10): a crown jewel
+       going dark outside a change window is a P2 ticket, not a health note. -->
+  <rule id="103801" level="12">
+    <if_sid>102240</if_sid>
+    <match type="pcre2">(?i)\b(DC01|EX01)\b</match>
+    <description>L3-08: crown-jewel agent service stopped - planned change or tampering? (UC-011)</description>
+    <mitre>
+      <id>T1685</id>
+    </mitre>
+  </rule>
+
+  <!-- Agent could not keep up. Raise the built-in levels and tag them, so the SOC health view shows every
+       data-loss window. The time between 103802 and 103805 on the same agent goes into the ticket as
+       "telemetry incomplete from .. to ..". -->
+  <rule id="103802" level="10">
+    <if_sid>203</if_sid>
+    <description>L3-08: agent event queue full, events may be lost - record the data-loss window (UC-012)</description>
+  </rule>
+
+  <rule id="103803" level="12">
+    <if_sid>204</if_sid>
+    <description>L3-08: agent event queue flooded - events are being dropped (UC-012)</description>
+  </rule>
+
+  <!-- Many agents dropped in a short time: a network or manager problem, or mass tampering before impact.
+       Counts built-in 504 events. Whether an event whose final rule is the child 103800 still counts for
+       if_matched_sid 504 is not verified (same open point as L1-03 section 10.4). -->
+  <rule id="103804" level="12" frequency="10" timeframe="300" ignore="600">
+    <if_matched_sid>504</if_matched_sid>
+    <description>L3-08: 10 or more agents disconnected within 5 minutes - outage or mass tampering</description>
+    <mitre>
+      <id>T1685</id>
+    </mitre>
+  </rule>
+
+  <rule id="103805" level="3">
+    <if_sid>205</if_sid>
+    <description>L3-08: agent event queue back to normal - end of the data-loss window (UC-012)</description>
+  </rule>
+
+</group>
+
+<!-- Marker of an authorized use-case test. The tester runs, on the target host, right before the test:
+       cmd.exe /c "echo L308-UCTEST-UC002-20270309T101500Z"
+     Level 3: indexed, not in the triage queue. Metrics exclude alerts on that host for the test window after
+     the marker (chapter section 3.9). A marker is a label, not an allow-list: detections still fire.
+     L3-03 copies this pattern for emulation steps (rule 103300, marker L303-EMU-...). -->
+<group name="local,l308,l308_uctest,">
+
+  <rule id="103810" level="3">
+    <if_sid>61603, 61618</if_sid>
+    <field name="win.eventdata.commandLine" type="pcre2">L308-UCTEST-UC\d{3}-\d{8}T\d{6}Z</field>
+    <description>L3-08: use-case test marker on $(win.system.computer): $(win.eventdata.commandLine)</description>
+  </rule>
+
+</group>

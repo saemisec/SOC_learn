@@ -1,0 +1,259 @@
+<!--
+  L2-04 : Linux forensics and incident response
+  Custom Wazuh rules for a Linux web server (SRV-LNX01): web-shell behaviour, new script files in the web root,
+  requests to scripts in upload directories, writes to cron targets under /opt, SSH keys of the web account,
+  timestomping, reads of /etc/shadow, and tampering with history and log files.
+
+  Install on the Wazuh manager (10.10.10.50):
+    cp L2-04-wazuh-rules.xml /var/ossec/etc/rules/
+    chown wazuh:wazuh /var/ossec/etc/rules/L2-04-wazuh-rules.xml && chmod 660 /var/ossec/etc/rules/L2-04-wazuh-rules.xml
+    /var/ossec/bin/wazuh-analysisd -t && systemctl restart wazuh-manager
+
+  Depends on:
+    - BASE-02-wazuh-rules.xml (100200 execve with key base02_exec, 100201, 100202) and BASE-02-audit.rules
+    - L2-04-audit.rules (keys l204_*) on the agent
+    - L2-04-wazuh-agent-linux-web.xml in the "linux" group (apache access log, FIM on /var/www and /opt)
+  Parent rules from the Wazuh 4.14.11 ruleset:
+    80700  auditd "Messages grouped" (level 0)
+    550    FIM integrity checksum changed;  554  FIM file added
+    31100  web access log messages grouped (level 0). Decoder fields used: url. (community-confirmed, test it)
+  Field names used from the auditd decoder: audit.key, audit.uid, audit.auid, audit.exe, audit.ppid,
+  audit.file.name. audit.cwd is NOT used because I could not confirm that the decoder extracts it.
+
+  Rule ID range of L2-04: 102400-102449.
+  ATT&CK v20.1. UID 33 = www-data on Debian/Ubuntu. On RHEL-family the apache user has another UID: change ^33$.
+
+  Child-rule order: when several children of one parent match, Wazuh does not necessarily pick the one you
+  expect. 102400 therefore lists all three BASE-02 execve rules as parents. If an event lands on a BASE-02 rule
+  instead, test with wazuh-logtest and adjust (chapter 10.4).
+
+  Status: XML written by hand, NOT loaded in the writing environment. Test every rule with
+  /var/ossec/bin/wazuh-logtest using the lines in L2-04-sample-evidence.md, then with a lab simulation.
+-->
+
+<group name="local,l204,linux,audit,">
+
+  <!-- ===================== web-shell behaviour (auditd execve) ===================== -->
+
+  <!-- the web server account runs a shell or a discovery / transfer tool -->
+  <rule id="102400" level="12">
+    <if_sid>100200, 100201, 100202</if_sid>
+    <field name="audit.uid">^33$</field>
+    <field name="audit.exe" type="pcre2">/(ba|da|z)?sh$|/(id|whoami|uname|hostname|cat|ls|pwd|ps|netstat|ss|ip|ifconfig|find|crontab|curl|wget|nc|ncat|socat|python3?(\.\d+)?|perl|base64)$</field>
+    <description>L2-04: web server user (uid 33) executed $(audit.exe) (ppid $(audit.ppid)): possible webshell</description>
+    <mitre>
+      <id>T1505.003</id>
+      <id>T1059.004</id>
+    </mitre>
+    <group>l204_webshell,</group>
+  </rule>
+
+  <!-- same, and the tool moves data over the network -->
+  <rule id="102401" level="13">
+    <if_sid>102400</if_sid>
+    <field name="audit.exe" type="pcre2">/(curl|wget|nc|ncat|socat)$</field>
+    <description>L2-04: web server user ran a transfer tool $(audit.exe): possible tool download (ingress)</description>
+    <mitre>
+      <id>T1105</id>
+    </mitre>
+    <group>l204_webshell,</group>
+  </rule>
+
+  <!-- ===================== web root writes (auditd watch) ===================== -->
+
+  <rule id="102403" level="3">
+    <if_sid>80700</if_sid>
+    <field name="audit.key">^l204_webroot$</field>
+    <description>L2-04: write in web root: $(audit.file.name) by $(audit.exe) uid $(audit.uid)</description>
+    <group>l204_webroot,</group>
+  </rule>
+
+  <rule id="102402" level="12">
+    <if_sid>102403</if_sid>
+    <field name="audit.uid">^33$</field>
+    <field name="audit.file.name" type="pcre2">\.(php\d?|phtml|phar|inc|cgi|pl|py|sh|jspx?)$</field>
+    <description>L2-04: web server user wrote a script file in the web root: $(audit.file.name)</description>
+    <mitre>
+      <id>T1505.003</id>
+    </mitre>
+    <group>l204_webshell,</group>
+  </rule>
+
+  <!-- ===================== /opt: maintenance scripts that root may run ===================== -->
+
+  <rule id="102421" level="6">
+    <if_sid>80700</if_sid>
+    <field name="audit.key">^l204_opt$</field>
+    <description>L2-04: write under /opt: $(audit.file.name) by $(audit.exe) uid $(audit.uid)</description>
+    <group>l204_opt,</group>
+  </rule>
+
+  <rule id="102420" level="12">
+    <if_sid>102421</if_sid>
+    <field name="audit.uid">^33$</field>
+    <description>L2-04: web server user modified $(audit.file.name) under /opt: check whether root runs it (cron)</description>
+    <mitre>
+      <id>T1053.003</id>
+    </mitre>
+    <group>l204_privesc,</group>
+  </rule>
+
+  <!-- ===================== SSH keys of the web server account ===================== -->
+
+  <rule id="102424" level="12">
+    <if_sid>80700</if_sid>
+    <field name="audit.key">^l204_svc_ssh$</field>
+    <description>L2-04: SSH key file of the web server account written: $(audit.file.name) by $(audit.exe)</description>
+    <mitre>
+      <id>T1098.004</id>
+    </mitre>
+    <group>l204_persistence,</group>
+  </rule>
+
+  <!-- ===================== /usr/local and the library directory ===================== -->
+
+  <rule id="102425" level="10">
+    <if_sid>80700</if_sid>
+    <field name="audit.key">^l204_localbin$</field>
+    <description>L2-04: file written in /usr/local/(s)bin: $(audit.file.name) by $(audit.exe) (auid $(audit.auid))</description>
+    <mitre>
+      <id>T1036.005</id>
+    </mitre>
+    <group>l204_persistence,</group>
+  </rule>
+
+  <rule id="102426" level="3">
+    <if_sid>102425</if_sid>
+    <field name="audit.exe" type="pcre2">^/usr/bin/(dpkg|apt|apt-get|unattended-upgrade|pip3?|install)$</field>
+    <description>L2-04: package or install tool wrote /usr/local: $(audit.file.name) by $(audit.exe)</description>
+    <group>l204_persistence,</group>
+  </rule>
+
+  <rule id="102427" level="12">
+    <if_sid>80700</if_sid>
+    <field name="audit.key">^l204_libdir$</field>
+    <description>L2-04: file written in the system library directory outside package management: $(audit.file.name) by $(audit.exe)</description>
+    <mitre>
+      <id>T1574.006</id>
+    </mitre>
+    <group>l204_persistence,</group>
+  </rule>
+
+  <rule id="102428" level="3">
+    <if_sid>102427</if_sid>
+    <field name="audit.exe" type="pcre2">^/usr/bin/(dpkg|apt|apt-get|unattended-upgrade)$|^/usr/sbin/ldconfig(\.real)?$</field>
+    <description>L2-04: package manager or ldconfig wrote the library directory: $(audit.file.name)</description>
+    <group>l204_persistence,</group>
+  </rule>
+
+  <rule id="102429" level="8">
+    <if_sid>80700</if_sid>
+    <field name="audit.key">^l204_webcfg$</field>
+    <description>L2-04: web server configuration changed: $(audit.file.name) by $(audit.exe) (auid $(audit.auid))</description>
+    <group>l204_webcfg,</group>
+  </rule>
+
+  <!-- ===================== anti-forensics and credential access (auditd execve) ===================== -->
+
+  <!-- touch with a reference file or explicit date: timestomping (packages do this rarely; tune in production) -->
+  <rule id="102430" level="10">
+    <if_sid>100200, 100201, 100202</if_sid>
+    <field name="audit.exe">^/usr/bin/touch$</field>
+    <regex type="pcre2">a\d+="(-r|-t|-d|-[a-z]*[rtd]|--reference(=[^"]*)?|--date(=[^"]*)?)"</regex>
+    <description>L2-04: touch with reference/date argument (auid $(audit.auid)): possible timestomping</description>
+    <mitre>
+      <id>T1070.006</id>
+    </mitre>
+    <group>l204_antiforensics,</group>
+  </rule>
+
+  <!-- SFTP subsystem started inside a root login session: file transfer over SSH (scp uses SFTP since OpenSSH 9.0) -->
+  <rule id="102431" level="8">
+    <if_sid>100200</if_sid>
+    <field name="audit.exe" type="pcre2">/sftp-server$</field>
+    <field name="audit.auid">^0$</field>
+    <description>L2-04: SFTP subsystem started in a root session (file transfer over SSH)</description>
+    <mitre>
+      <id>T1048</id>
+    </mitre>
+    <group>l204_exfil,</group>
+  </rule>
+
+  <!-- a reader or copier with /etc/shadow or /etc/gshadow as an argument -->
+  <rule id="102432" level="12">
+    <if_sid>100200, 100201, 100202</if_sid>
+    <field name="audit.exe" type="pcre2">/(cat|less|more|head|tail|cp|tar|zip|base64|xxd|od|strings|grep|awk|sed|vi|vim|nano|python3?(\.\d+)?)$</field>
+    <regex type="pcre2">a\d+="[^"]*/etc/g?shadow-?"</regex>
+    <description>L2-04: /etc/shadow read by $(audit.exe) (uid $(audit.uid), auid $(audit.auid))</description>
+    <mitre>
+      <id>T1003.008</id>
+    </mitre>
+    <group>l204_credential_access,</group>
+  </rule>
+
+  <!-- shell history removed, truncated or linked to /dev/null (builtins such as "unset HISTFILE" are NOT visible here) -->
+  <rule id="102434" level="10">
+    <if_sid>100200, 100201, 100202</if_sid>
+    <field name="audit.exe" type="pcre2">/(rm|shred|truncate|ln|cp|mv)$</field>
+    <regex type="pcre2">a\d+="[^"]*\.(bash|zsh|sh|ash)_history"</regex>
+    <description>L2-04: shell history file tampered with by $(audit.exe) (auid $(audit.auid))</description>
+    <mitre>
+      <id>T1070.003</id>
+    </mitre>
+    <group>l204_antiforensics,</group>
+  </rule>
+
+  <!-- in-place edit, truncation or deletion of files under /var/log by a person (logrotate uses its own binary) -->
+  <rule id="102435" level="12">
+    <if_sid>100200, 100201, 100202</if_sid>
+    <field name="audit.exe" type="pcre2">/(sed|perl|truncate|shred|rm|dd)$</field>
+    <regex type="pcre2">a\d+="/var/log/</regex>
+    <description>L2-04: log file under /var/log modified or removed by $(audit.exe) (auid $(audit.auid))</description>
+    <mitre>
+      <id>T1685.006</id>
+    </mitre>
+    <group>l204_antiforensics,</group>
+  </rule>
+
+</group>
+
+<group name="local,l204,linux,syscheck,">
+
+  <!-- FIM: new script file anywhere under /var/www (the agent config restricts FIM there to script extensions) -->
+  <rule id="102410" level="12">
+    <if_sid>554</if_sid>
+    <field name="file" type="pcre2">^/var/www/.+\.(php\d?|phtml|phar|inc|cgi|pl|py|sh|jspx?)$</field>
+    <description>L2-04: new script file in web root: $(file)</description>
+    <mitre>
+      <id>T1505.003</id>
+    </mitre>
+    <group>l204_webshell,</group>
+  </rule>
+
+  <!-- FIM: existing script changed in the web root (deploys do this too: correlate with change windows) -->
+  <rule id="102411" level="10">
+    <if_sid>550</if_sid>
+    <field name="file" type="pcre2">^/var/www/.+\.(php\d?|phtml|phar|inc|cgi|pl|py|sh|jspx?)$</field>
+    <description>L2-04: script file changed in web root: $(file)</description>
+    <mitre>
+      <id>T1505.003</id>
+    </mitre>
+    <group>l204_webshell,</group>
+  </rule>
+
+</group>
+
+<group name="local,l204,web,accesslog,">
+
+  <!-- request to a server-side script inside an upload-type directory -->
+  <rule id="102412" level="12">
+    <if_sid>31100</if_sid>
+    <field name="url" type="pcre2">(?i)/(upload|uploads|files|media|images?|img|tmp|temp|cache|attachments?|userfiles?)/[^?\s]*\.(php\d?|phtml|phar)(\?|$)</field>
+    <description>L2-04: request to a script in an upload directory from $(srcip): $(url)</description>
+    <mitre>
+      <id>T1505.003</id>
+    </mitre>
+    <group>l204_webshell,</group>
+  </rule>
+
+</group>

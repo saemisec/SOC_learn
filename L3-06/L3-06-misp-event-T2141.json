@@ -1,0 +1,92 @@
+{
+  "Event": {
+    "info": "T-2141 : DeviceSync beacon on WS02, WS01, SRV-LNX01 (contained 2027-06-17)",
+    "date": "2027-06-17",
+    "threat_level_id": "2",
+    "analysis": "2",
+    "distribution": "0",
+    "published": false,
+    "Tag": [
+      { "name": "tlp:amber+strict" },
+      { "name": "admiralty-scale:source-reliability=\"a\"" },
+      { "name": "admiralty-scale:information-credibility=\"1\"" },
+      { "name": "corp:case=\"T-2141\"" },
+      { "name": "misp-galaxy:mitre-attack-pattern=\"Phishing - T1566\"" },
+      { "name": "misp-galaxy:mitre-attack-pattern=\"Malicious File - T1204.002\"" },
+      { "name": "misp-galaxy:mitre-attack-pattern=\"Windows Command Shell - T1059.003\"" },
+      { "name": "misp-galaxy:mitre-attack-pattern=\"Scheduled Task - T1053.005\"" },
+      { "name": "misp-galaxy:mitre-attack-pattern=\"Masquerade Task or Service - T1036.004\"" },
+      { "name": "misp-galaxy:mitre-attack-pattern=\"Web Protocols - T1071.001\"" },
+      { "name": "misp-galaxy:mitre-attack-pattern=\"Encrypted Channel - T1573\"" },
+      { "name": "misp-galaxy:mitre-attack-pattern=\"SMB/Windows Admin Shares - T1021.002\"" },
+      { "name": "misp-galaxy:mitre-attack-pattern=\"SSH - T1021.004\"" },
+      { "name": "misp-galaxy:mitre-attack-pattern=\"Local Accounts - T1078.003\"" },
+      { "name": "misp-galaxy:mitre-attack-pattern=\"Cron - T1053.003\"" }
+    ],
+    "Attribute": [
+      {
+        "type": "user-agent",
+        "category": "Network activity",
+        "value": "DeviceSync/2.1 (+health)",
+        "to_ids": true,
+        "comment": "curl beacon UA, WS02 from 2027-06-17T08:52:55Z, WS01 from 09:14 (Wazuh rule 103420, L3-04)"
+      },
+      {
+        "type": "windows-scheduled-task",
+        "category": "Persistence mechanism",
+        "value": "\\DeviceSyncHealth",
+        "to_ids": true,
+        "comment": "every 10 min as SYSTEM; RegistrationTime WS02 2027-06-17T08:52:41Z, WS01 09:14:03Z (ATT&CK v20.1 T1053.005, T1036.004)"
+      },
+      {
+        "type": "filename",
+        "category": "Artifacts dropped",
+        "value": "devsync.cmd",
+        "to_ids": true,
+        "comment": "%LOCALAPPDATA%\\DeviceSync\\devsync.cmd on WS02 and WS01 (byte-identical copy)"
+      },
+      {
+        "type": "filename",
+        "category": "Artifacts dropped",
+        "value": "devsync.sh",
+        "to_ids": true,
+        "comment": "~/.config/devsync/devsync.sh of user deploy on SRV-LNX01, per-user crontab, 2027-06-17T09:41:55Z"
+      },
+      {
+        "type": "filename",
+        "category": "Payload delivery",
+        "value": "Q2_Bonus_Policy.lnk",
+        "to_ids": true,
+        "comment": "lure opened from Downloads on WS02 2027-06-17T08:51:58Z (scenario narrative, L3-04 section 4.3)"
+      },
+      {
+        "type": "domain",
+        "category": "Network activity",
+        "value": "sync.l304lab.test",
+        "to_ids": false,
+        "comment": "lab infrastructure (stands in for real C2); NOT for detection outside the lab"
+      },
+      {
+        "type": "ip-dst",
+        "category": "Network activity",
+        "value": "10.10.99.5",
+        "to_ids": false,
+        "comment": "lab attacker segment (Kali); NOT for detection outside the lab"
+      },
+      {
+        "type": "text",
+        "category": "Other",
+        "value": "SHA256 of devsync.cmd: take the full value from the T-2141 case vault (L3-04 sample shows 5d3f8a1c... only) and add it as a sha256 attribute",
+        "to_ids": false,
+        "comment": "placeholder; a fake hash here would create false correlations"
+      },
+      {
+        "type": "text",
+        "category": "Other",
+        "value": "Lateral movement to Linux: password SSH as local service account 'deploy' from WS02 10.10.10.22, 2027-06-17T09:40:12Z; account locked 2027-06-17",
+        "to_ids": false,
+        "comment": "internal detail: do not share outside the organisation"
+      }
+    ]
+  }
+}

@@ -1,0 +1,274 @@
+<!--
+  L3-09 : Leading a major incident
+  Rules for the ransomware playbook PB-04, the tabletop injects and the scenario INC-2027-012 (chapter sections 3 and 4).
+
+  Rule ID range used by L3-09: 103900-103999 (L3-08 uses 103800-103899).
+  Built against the Wazuh 4.14.11 ruleset. NOT executed in the writing environment: test every rule with
+  /var/ossec/bin/wazuh-logtest (eventchannel events through the logtest API with log_format eventchannel, L1-02 3.7.4).
+
+  Install on the Wazuh manager (10.10.10.50), root:
+    mkdir -p /var/ossec/etc/lists/l309
+    cp L3-09-l309-ir-disabled /var/ossec/etc/lists/l309/l309-ir-disabled
+    chown -R wazuh:wazuh /var/ossec/etc/lists/l309
+    # ossec.conf, inside <ruleset>:   <list>etc/lists/l309/l309-ir-disabled</list>
+    cp L3-09-wazuh-rules.xml /var/ossec/etc/rules/
+    chown wazuh:wazuh /var/ossec/etc/rules/L3-09-wazuh-rules.xml && chmod 660 /var/ossec/etc/rules/L3-09-wazuh-rules.xml
+    /var/ossec/bin/wazuh-analysisd -t && systemctl restart wazuh-manager
+  The FIM rules need L3-09-agent-conf-additions.xml in the agent group "domain_controllers" (and optionally "windows").
+
+  Requires (loaded before this file):
+    L2-02-wazuh-rules.xml  102213 shadow copy / backup catalog deletion, 102215 telemetry service stopped
+    L2-06-wazuh-rules.xml  102613 Kerberos 0x1F after krbtgt reset, 102618 krbtgt password reset
+  Built-in parents used (re-check after every upgrade; same parents as earlier chapters):
+    61603, 61618   Sysmon event 1 (L1-02, L1-03)
+    61613          Sysmon event 11 FileCreate (L1-07; marked INFERRED in L2-02)
+    550, 553, 554  syscheck: file modified, deleted, added (Wazuh FIM documentation)
+    60103          Windows Security audit success (level 0)
+    60104          Windows Security audit failure
+  Shadowing risk (L1-02 section 2.6): if a built-in child of 60103 for 4722, 4725 or 5136/5137 exists and matches first,
+  the 60103 children below are never evaluated. Check with wazuh-logtest -v; if shadowed, change <if_sid> to the SID that
+  logtest shows as final rule. Same caveat as L2-06 102618 and L3-01 103136.
+
+  ATT&CK version for <mitre> IDs: v20.1.
+  Fictional names used by the scenario and the seed: ransom note SILTWAKE-README.txt, extension .siltw (group "SILTWAKE"
+  is invented for this book). The seed L3-09-Invoke-TtxSeed.ps1 writes the same names under C:\L309Lab only.
+-->
+
+<!-- ============================ Impact: notes, mass file change, recovery inhibition ============================ -->
+<group name="local,l309,ransomware,">
+
+  <!-- Sysmon 11: a file whose name looks like a ransom note. On its own this is noisy (README.txt ships with every
+       installer), so level 6 and paths that installers use are excluded. The real signal is 103901 (same note
+       written in many folders within a minute). -->
+  <rule id="103900" level="6">
+    <if_sid>61613</if_sid>
+    <field name="win.eventdata.targetFilename" type="pcre2">(?i)\\[^\\]*(readme|restore|recover|decrypt|how[_-]?to)[^\\]*\.(txt|hta|html?)$</field>
+    <field name="win.eventdata.targetFilename" type="pcre2" negate="yes">(?i)^c:\\(program files( \(x86\))?|windows\\(winsxs|servicing|softwaredistribution))\\|\\appdata\\local\\temp\\</field>
+    <description>L3-09: possible ransom note written on $(win.system.computer): $(win.eventdata.targetFilename) by $(win.eventdata.image)</description>
+    <mitre>
+      <id>T1486</id>
+    </mitre>
+  </rule>
+
+  <!-- Same process writes 10 note-like files in 60 s on one host: notes are dropped into every folder it encrypts. -->
+  <rule id="103901" level="13" frequency="10" timeframe="60" ignore="300">
+    <if_matched_sid>103900</if_matched_sid>
+    <same_field>win.system.computer</same_field>
+    <same_field>win.eventdata.image</same_field>
+    <description>L3-09: ransom-note burst on $(win.system.computer): 10+ note files in 60 s by $(win.eventdata.image)</description>
+    <mitre>
+      <id>T1486</id>
+    </mitre>
+    <group>pb04_trigger,</group>
+  </rule>
+
+  <!-- FIM base: any change under a monitored share path (L3-09-agent-conf-additions.xml). Level 3 on purpose: it
+       REPLACES the level 5-7 built-in alert for these paths so a normal working day does not flood the queue,
+       and it feeds the burst rule 103903. C:\Shares is the scenario's assumed share root; C:\L309Lab is the seed. -->
+  <rule id="103902" level="3">
+    <if_sid>550, 553, 554</if_sid>
+    <field name="file" type="pcre2">(?i)^c:\\(shares|l309lab)\\</field>
+    <description>L3-09: file change on monitored share $(file) on $(agent.name)</description>
+    <group>l309_fim,</group>
+  </rule>
+
+  <!-- 40 file changes in 60 s on one agent under the share root. A rename by a locker shows as delete (553) plus add
+       (554), so 20 encrypted files already produce 40 events. Tune the threshold to your share's normal peak
+       (backup jobs and mass copies by users also burst: check the process with Sysmon 11/23 before paging).
+       same_location groups by agent: for agent events the location includes the agent name (verify, 10.4). -->
+  <rule id="103903" level="14" frequency="40" timeframe="60" ignore="300">
+    <if_matched_sid>103902</if_matched_sid>
+    <same_location />
+    <description>L3-09: mass file change on share of $(agent.name) (40+ FIM events in 60 s): possible encryption in progress</description>
+    <mitre>
+      <id>T1486</id>
+    </mitre>
+    <group>pb04_trigger,</group>
+  </rule>
+
+  <!-- Scenario/seed specific: file added with the SILTWAKE extension. In a real case replace with the extension
+       from the note or the first encrypted file; the burst rule 103903 does not need it. -->
+  <rule id="103904" level="12" ignore="120">
+    <if_sid>554, 103902</if_sid>
+    <field name="file" type="pcre2">(?i)\.siltw$</field>
+    <description>L3-09: file with SILTWAKE extension created on $(agent.name): $(file)</description>
+    <mitre>
+      <id>T1486</id>
+    </mitre>
+    <group>l309_scenario,</group>
+  </rule>
+
+  <!-- Boot recovery disabled. L2-02 102213 covers vssadmin/wmic/wbadmin catalog; bcdedit is not in it. -->
+  <rule id="103930" level="12">
+    <if_sid>61603, 61618</if_sid>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)bcdedit(\.exe)?"?\s.*(recoveryenabled\s+no|bootstatuspolicy\s+ignoreallfailures)</field>
+    <description>L3-09: Windows recovery disabled with bcdedit on $(win.system.computer) by $(win.eventdata.user): $(win.eventdata.commandLine)</description>
+    <mitre>
+      <id>T1490</id>
+    </mitre>
+    <group>pb04_trigger,</group>
+  </rule>
+
+  <!-- wbadmin delete backup (102213 only covers "delete catalog" and "delete systemstatebackup"). -->
+  <rule id="103931" level="12">
+    <if_sid>61603, 61618</if_sid>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)wbadmin(\.exe)?"?\s+delete\s+backup\b</field>
+    <description>L3-09: Windows Server Backup versions deleted on $(win.system.computer) by $(win.eventdata.user): $(win.eventdata.commandLine)</description>
+    <mitre>
+      <id>T1490</id>
+    </mitre>
+    <group>pb04_trigger,</group>
+  </rule>
+
+  <!-- Service stop or process kill from the command line. Level 3 alone (admins do this every day). -->
+  <rule id="103932" level="3">
+    <if_sid>61603, 61618</if_sid>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)(\bnet1?(\.exe)?"?\s+stop\b|\bsc(\.exe)?"?\s+(stop|config\s+\S+\s+start=\s*disabled)|\btaskkill(\.exe)?"?\s+.*/f\b|stop-service\b)</field>
+    <description>L3-09: service stop or forced kill on $(win.system.computer): $(win.eventdata.commandLine)</description>
+    <group>l309_svcstop,</group>
+  </rule>
+
+  <!-- Five stops/kills in 60 s by the same parent process on one host: lockers stop database, mail, backup and
+       security services before encrypting so that files are not locked. -->
+  <rule id="103933" level="12" frequency="5" timeframe="60" ignore="300">
+    <if_matched_sid>103932</if_matched_sid>
+    <same_field>win.system.computer</same_field>
+    <same_field>win.eventdata.parentImage</same_field>
+    <description>L3-09: burst of service stops on $(win.system.computer) by $(win.eventdata.parentImage)</description>
+    <mitre>
+      <id>T1489</id>
+    </mitre>
+    <group>pb04_trigger,</group>
+  </rule>
+
+</group>
+
+<!-- ============================ Deployment through Active Directory ============================ -->
+<!-- Lockers are often pushed domain-wide with a GPO (immediate scheduled task) and a binary in NETLOGON/SYSVOL.
+     5136/5137 reach Wazuh only with the DS Access auditing and SACLs of BASE-03 and the DC agent group. -->
+<group name="local,l309,active_directory,gpo,">
+
+  <!-- 5137: new groupPolicyContainer. Normal only inside a change. Level 8: check the change calendar. -->
+  <rule id="103920" level="8">
+    <if_sid>60103</if_sid>
+    <field name="win.system.eventID">^5137$</field>
+    <field name="win.eventdata.objectClass" type="pcre2">(?i)^groupPolicyContainer$</field>
+    <description>L3-09: new GPO created by $(win.eventdata.subjectUserName) on $(win.system.computer): $(win.eventdata.objectDN)</description>
+    <mitre>
+      <id>T1484.001</id>
+    </mitre>
+  </rule>
+
+  <!-- 5136: gPLink changed on a domain, OU or site, i.e. a GPO was linked or unlinked. -->
+  <rule id="103921" level="8">
+    <if_sid>60103</if_sid>
+    <field name="win.system.eventID">^5136$</field>
+    <field name="win.eventdata.attributeLDAPDisplayName" type="pcre2">(?i)^gPLink$</field>
+    <description>L3-09: GPO link changed on $(win.eventdata.objectDN) by $(win.eventdata.subjectUserName)</description>
+    <mitre>
+      <id>T1484.001</id>
+    </mitre>
+  </rule>
+
+  <!-- Sysmon 11 on a DC: an executable or installer written under SYSVOL (NETLOGON is SYSVOL\<domain>\scripts).
+       Logon scripts (.bat/.ps1/.vbs) are normal here; binaries almost never are. -->
+  <rule id="103922" level="12">
+    <if_sid>61613</if_sid>
+    <field name="win.eventdata.targetFilename" type="pcre2">(?i)\\sysvol\\.*\.(exe|dll|msi|scr)$</field>
+    <description>L3-09: executable written to SYSVOL on $(win.system.computer): $(win.eventdata.targetFilename) by $(win.eventdata.image)</description>
+    <mitre>
+      <id>T1570</id>
+      <id>T1484.001</id>
+    </mitre>
+    <group>pb04_trigger,</group>
+  </rule>
+
+  <!-- Sysmon 1: a process whose image is on NETLOGON or SYSVOL (UNC or local path). -->
+  <rule id="103923" level="12">
+    <if_sid>61603, 61618</if_sid>
+    <field name="win.eventdata.image" type="pcre2">(?i)(^\\\\[^\\]+\\(netlogon|sysvol)\\|\\windows\\sysvol\\).*\.(exe|scr)$</field>
+    <description>L3-09: process started from NETLOGON/SYSVOL on $(win.system.computer) as $(win.eventdata.user): $(win.eventdata.image)</description>
+    <mitre>
+      <id>T1484.001</id>
+      <id>T1053.005</id>
+    </mitre>
+    <group>pb04_trigger,</group>
+  </rule>
+
+</group>
+
+<!-- ============================ Containment integrity ============================ -->
+<!-- The CDB list l309-ir-disabled holds the accounts that the incident team disabled (written by
+     L3-09-Invoke-AccountContainment.ps1, copied to the manager by the scribe). Key = sAMAccountName (lower case). -->
+<group name="local,l309,ir_containment,">
+
+  <!-- 4725: account disabled. Level 3: proof in the SIEM that a containment action really ran, with who and when. -->
+  <rule id="103910" level="3">
+    <if_sid>60103</if_sid>
+    <field name="win.system.eventID">^4725$</field>
+    <description>L3-09: account $(win.eventdata.targetUserName) disabled by $(win.eventdata.subjectUserName) on $(win.system.computer)</description>
+    <group>l309_containment_trace,</group>
+  </rule>
+
+  <!-- 4722: an account that the incident team disabled was enabled again. Typical causes: the service desk follows
+       its normal "user locked out" script, an admin "fixes" a broken service, or the attacker still has Tier 0. -->
+  <rule id="103911" level="12">
+    <if_sid>60103</if_sid>
+    <field name="win.system.eventID">^4722$</field>
+    <list field="win.eventdata.targetUserName" lookup="match_key">etc/lists/l309/l309-ir-disabled</list>
+    <description>L3-09: IR-disabled account $(win.eventdata.targetUserName) re-enabled by $(win.eventdata.subjectUserName) during the incident</description>
+    <mitre>
+      <id>T1098</id>
+    </mitre>
+  </rule>
+
+  <!-- 4625 with SubStatus 0xC0000072 (account disabled) for an IR-disabled account: someone or something still tries
+       it. A forgotten scheduled task or service, or the attacker. The source tells you which. -->
+  <rule id="103912" level="10">
+    <if_sid>60104</if_sid>
+    <field name="win.system.eventID">^4625$</field>
+    <field name="win.eventdata.subStatus" type="pcre2">(?i)^0xc0000072$</field>
+    <list field="win.eventdata.targetUserName" lookup="match_key">etc/lists/l309/l309-ir-disabled</list>
+    <description>L3-09: logon attempt with IR-disabled account $(win.eventdata.targetUserName) from $(win.eventdata.ipAddress) $(win.eventdata.workstationName)</description>
+    <mitre>
+      <id>T1078.002</id>
+    </mitre>
+  </rule>
+
+  <!-- 4768 with status 0x12 (KDC_ERR_CLIENT_REVOKED: disabled, expired or locked) for an IR-disabled account. -->
+  <rule id="103913" level="10">
+    <if_sid>60104</if_sid>
+    <field name="win.system.eventID">^4768$</field>
+    <field name="win.eventdata.status" type="pcre2">(?i)^0x12$</field>
+    <list field="win.eventdata.targetUserName" lookup="match_key">etc/lists/l309/l309-ir-disabled</list>
+    <description>L3-09: Kerberos TGT request for IR-disabled account $(win.eventdata.targetUserName) from $(win.eventdata.ipAddress)</description>
+    <mitre>
+      <id>T1078.002</id>
+    </mitre>
+  </rule>
+
+  <!-- Two krbtgt resets (L2-06 102618) within 10 hours. Planned in a major incident ONLY with a logged decision
+       (chapter section 2.8): the second reset invalidates every TGT issued before the first one. If no decision
+       exists in the decision log, treat as hostile. Frequency semantics on 4.14 to be confirmed in the lab (10.4). -->
+  <rule id="103914" level="10" frequency="2" timeframe="36000">
+    <if_matched_sid>102618</if_matched_sid>
+    <description>L3-09: second krbtgt reset within 10 h by $(win.eventdata.subjectUserName): check decision log (planned emergency double reset?)</description>
+    <mitre>
+      <id>T1098</id>
+    </mitre>
+  </rule>
+
+</group>
+
+<!-- ============================ Exercise ============================ -->
+<group name="local,l309,l309_exercise,">
+
+  <!-- Marker of the tabletop/functional-exercise seed. Lets the white cell prove that an inject reached the SIEM
+       and lets analysts filter exercise noise:  not rule.groups:l309_exercise -->
+  <rule id="103950" level="3">
+    <if_sid>61603, 61618</if_sid>
+    <field name="win.eventdata.commandLine" type="pcre2">L309-INJECT-[A-Z0-9-]+</field>
+    <description>L3-09 exercise marker on $(win.system.computer): $(win.eventdata.commandLine)</description>
+  </rule>
+
+</group>

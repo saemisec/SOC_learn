@@ -1,0 +1,116 @@
+<!--
+  L3-04 : DFIR at enterprise scale
+  Rules that make the L3-04 tooling and the scenario visible IN THE SIEM, so enterprise DFIR work is itself
+  monitored. They do NOT replace the host hunts; they are the few durable signals worth a standing rule.
+
+  Rule ID range used by L3-04 : 103400-103499.
+  Earlier ranges: L3-01 103100-103199, L3-02 103200-103299, L3-03 103300-103399, L3-08 103800-103899,
+  L1-07 101700-101799, L2-02 102200-102299, L2-04 102400-102499, L2-06 102600-102699, BASE-02 100200-100249.
+
+  Install on the Wazuh manager (10.10.10.50), root:
+    cp L3-04-wazuh-rules.xml /var/ossec/etc/rules/
+    chown wazuh:wazuh /var/ossec/etc/rules/L3-04-wazuh-rules.xml && chmod 660 /var/ossec/etc/rules/L3-04-wazuh-rules.xml
+    /var/ossec/bin/wazuh-analysisd -t && systemctl restart wazuh-manager
+
+  Parents used (built-in and earlier chapters; INFERRED ones are flagged in chapter section 10.4):
+    61603/61618 Sysmon 1 (L1-02), 61613 Sysmon 11 (L1-07), 60009 Windows eventchannel INFORMATION (for the
+    L304VRDeploy Application events), 5715 sshd (BASE-02).
+  Built against the Wazuh 4.14.11 ruleset and ATT&CK v20.1. Test every rule with wazuh-logtest -v (L1-02 2.6).
+-->
+
+<!-- ===================== Velociraptor deployment visibility (like L1-03 L103SysmonDeploy) ===================== -->
+<group name="local,l304,lab_health,">
+
+  <!-- The install scripts write an Application event: source L304VRDeploy, ID 100 OK / 101 FAIL. 60009 is the
+       eventchannel INFORMATION base; we match the provider name and ID. A FAIL here is a client that will be
+       SILENT in every hunt, so it is level 7, not 3: a blind endpoint is a detection gap. -->
+  <rule id="103400" level="3">
+    <if_sid>60009</if_sid>
+    <field name="win.system.providerName">^L304VRDeploy$</field>
+    <field name="win.system.eventID">^100$</field>
+    <description>L3-04: Velociraptor client deployed OK on $(win.system.computer)</description>
+    <group>l304_deploy,</group>
+  </rule>
+
+  <rule id="103401" level="7">
+    <if_sid>60009</if_sid>
+    <field name="win.system.providerName">^L304VRDeploy$</field>
+    <field name="win.system.eventID">^101$</field>
+    <description>L3-04: Velociraptor client deployment FAILED on $(win.system.computer) (this host will be blind in hunts)</description>
+    <group>l304_deploy,</group>
+  </rule>
+
+</group>
+
+<!-- ===================== Velociraptor agent tamper / unexpected location ===================== -->
+<group name="local,l304,windows,sysmon,">
+
+  <!-- The Velociraptor service binary should live under C:\Program Files\Velociraptor. A velociraptor.exe child
+       process launched from a user-writable or temp path is either a hand-run collector (benign, note it) or an
+       attacker abusing the name. Level 8: look, do not page. Excludes the offline-collector shape run from an
+       evidence/triage folder you control (tune per environment). -->
+  <rule id="103410" level="8">
+    <if_sid>61603, 61618</if_sid>
+    <field name="win.eventdata.originalFileName" type="pcre2">(?i)^velociraptor(\.exe)?$</field>
+    <field name="win.eventdata.image" type="pcre2">(?i)\\(users|windows\\temp|programdata|perflogs)\\</field>
+    <description>L3-04: velociraptor binary executed from an unusual path $(win.eventdata.image) on $(win.system.computer) (user $(win.eventdata.user))</description>
+    <mitre>
+      <id>T1587.001</id>
+    </mitre>
+    <group>l304_vr_tamper,</group>
+  </rule>
+
+  <!-- Stopping the Velociraptor service removes the host from live response. Mirrors the "security-tool silence"
+       idea of L1-03 (TA0112 Defense Impairment). sc.exe/net.exe/Stop-Service against the service name. -->
+  <rule id="103411" level="10">
+    <if_sid>61603, 61618</if_sid>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)(?:sc(?:\.exe)?\s+(?:stop|delete|config)\s+velociraptor|net(?:\.exe)?\s+stop\s+velociraptor|stop-service\b[^\n]*velociraptor|(?:stop|remove)-service\b[^\n]*velociraptor)</field>
+    <description>L3-04: attempt to stop/delete the Velociraptor service on $(win.system.computer) by $(win.eventdata.user): $(win.eventdata.commandLine)</description>
+    <mitre>
+      <id>T1562.001</id>
+      <id>T1489</id>
+    </mitre>
+    <group>l304_vr_tamper,</group>
+  </rule>
+
+</group>
+
+<!-- ===================== Scenario beacon (same shape as L3-01, new infra) ===================== -->
+<group name="local,l304,windows,sysmon,">
+
+  <!-- The DeviceSync beacon: curl.exe with TLS validation off (-sk) and the scenario user agent. One alert per
+       run; a task every 10 min gives ~144/day, so in production aggregate with a frequency child. Level 8.
+       L3-01 103110 already catches "curl -sk" generically; this adds the user-agent string so the scenario beacon
+       is separable from other insecure-curl noise during the exercise. -->
+  <rule id="103420" level="8">
+    <if_sid>61603, 61618</if_sid>
+    <field name="win.eventdata.originalFileName" type="pcre2">(?i)^curl\.exe$</field>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)DeviceSync/2\.1</field>
+    <description>L3-04: DeviceSync beacon via curl on $(win.system.computer) (user $(win.eventdata.user)): $(win.eventdata.commandLine)</description>
+    <mitre>
+      <id>T1071.001</id>
+      <id>T1573</id>
+    </mitre>
+    <group>l304_scenario,</group>
+  </rule>
+
+</group>
+
+<!-- ===================== Linux: Velociraptor tamper and scenario beacon ===================== -->
+<group name="local,l304,linux,">
+
+  <!-- deploy's per-user cron beacon runs curl to the scenario domain. 87801 is the Wazuh "curl"/command decoder
+       chain is not guaranteed here; instead we rely on auditd execve (BASE-02 100200 family) OR the sink side.
+       This rule matches the Velociraptor client being stopped on Linux via systemctl, from auditd execve. 80700
+       is the auditd parent used in BASE-02; confirm with logtest (section 10.4). -->
+  <rule id="103430" level="10">
+    <if_sid>80700</if_sid>
+    <field name="audit.execve" type="pcre2">(?i)systemctl.*(stop|disable|mask).*velociraptor</field>
+    <description>L3-04: Velociraptor client stopped/disabled on $(agent.name) (auid $(audit.auid))</description>
+    <mitre>
+      <id>T1562.001</id>
+    </mitre>
+    <group>l304_vr_tamper,</group>
+  </rule>
+
+</group>

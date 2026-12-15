@@ -1,0 +1,58 @@
+# L1-05 : NSM alert triage checklist
+
+> همراه فصل L1-05. مکمل `L1-01-triage-checklist.md` است، نه جایگزین آن.
+> برای هر alert ‏Suricata از بالا به پایین برو. هر جواب یک evidence می‌خواهد : رکورد Zeek، بایت PCAP یا event ‏host.
+> داده‌ی شبکه‌ی مشتری محرمانه است : URL، نام کاربر، cookie و گاهی password در پروتکل‌های clear text. ‏PCAP را فقط در case folder با دسترسی محدود نگه دار.
+
+## مرحله‌ی 0 : قبل از هر چیز
+
+- [ ] ‏sensor سالم است؟ ‏`so-status` یا health ‏Grid. اگر sensor ‏packet drop دارد، «ندیدم» معنی ندارد.
+- [ ] ‏PCAP این بازه هنوز روی sensor هست؟ قدیمی‌ترین PCAP را ببین. اگر نزدیک پاک شدن است، اول PCAP را بگیر.
+
+## مرحله‌ی 1 : alert چه ادعایی دارد
+
+- [ ] ‏SID، rev، msg و classtype را بنویس.
+- [ ] متن کامل rule را بخوان (`rule.rule` در Hunt یا Detections). دقیقاً کدام buffer و کدام content؟
+- [ ] جهت : rule روی request ‏fire شده یا response؟ (`flow:to_server` یا `to_client`). ‏source در alert همیشه «مهاجم» نیست.
+
+## مرحله‌ی 2 : آیا اتصال واقعاً برقرار شد
+
+- [ ] با Correlate یا `network.community_id` به conn ‏Zeek برو.
+- [ ] ‏`connection.state` و `connection.history` : handshake کامل شد؟ داده در هر دو جهت رفت؟
+- [ ] ‏`client.bytes` و `server.bytes` : جواب سرور چقدر بود؟
+
+## مرحله‌ی 3 : سرور چه جوابی داد
+
+- [ ] ‏http : ‏`http.status_code`، `file.resp_mime_types`، طول جواب.
+- [ ] ‏files : ‏MIME، اندازه، hash. ‏hash را با intel و با فایل روی host مقایسه کن.
+- [ ] ‏dns : نام از کجا resolve شد، به چه IP، با چه TTL. host‌های دیگری همین نام را پرسیده‌اند؟
+
+## مرحله‌ی 4 : بایت‌ها
+
+- [ ] ‏PCAP همان stream را بگیر، hash فایل PCAP را در ticket بنویس.
+- [ ] ‏request و response را بخوان. آنچه Zeek و Suricata گفتند با بایت‌ها یکی است؟
+- [ ] ‏object استخراج‌شده را باز نکن. فقط hash. تحلیل در شبکه‌ی ایزوله (L2-07).
+
+## مرحله‌ی 5 : host
+
+- [ ] کدام process اتصال را باز کرد؟ (Sysmon 3، و Sysmon 22 برای DNS)
+- [ ] ‏parent و command line آن process؟ (Sysmon 1)
+- [ ] ‏AV یا EDR چه کرد؟ (Defender 1116 و 1117). «quarantine شد» یعنی فایل، نه process ای که آن را آورد.
+
+## مرحله‌ی 6 : دامنه و ادامه
+
+- [ ] همان UA، host header، نام DNS یا hash روی host‌های دیگر در 7 روز گذشته؟
+- [ ] ‏alert‌ها و اتصال‌ها بعد از اولین alert ادامه دارند؟ ریتم دارند؟
+- [ ] اتصال خودت یا همکارت در این بازه بخشی از داده است؟ آن را جدا کن.
+
+## مرحله‌ی 7 : verdict و tuning
+
+- [ ] ‏verdict بر پایه‌ی evidence، نه alert. یک خط دلیل.
+- [ ] اگر rule پرسروصداست : اول `L1-05-alert-noise-report.py`، بعد کوچک‌ترین tuning ممکن، با مالک و تاریخ بازبینی در ticket.
+- [ ] هرگز suppress روی DC، سرور حیاتی یا یک subnet کامل، بدون تأیید Tier 2.
+
+## هرگز
+
+- از داخل شبکه‌ی پایش‌شده با curl یا مرورگر به زیرساخت مهاجم سر نزن.
+- ‏IOC یا PCAP مشتری را در سرویس عمومی upload نکن.
+- ‏rule را به‌خاطر حجم alert ‏disable نکن، قبل از این‌که بدانی چرا fire می‌شود.

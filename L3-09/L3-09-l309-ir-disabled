@@ -1,0 +1,4 @@
+svc_bkpmon:INC-2027-012 D-09 decoy re-created disabled 20270917T1312Z attacker account name
+t0.admin:INC-2027-012 D-09 disabled 20270917T1313Z credential exposed on WS01
+it.admin:INC-2027-012 D-09 disabled 20270917T1313Z credential used WS02 to WS01
+s.rahimi:INC-2027-012 D-09 disabled 20270917T1314Z patient zero WS02

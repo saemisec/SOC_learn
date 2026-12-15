@@ -1,0 +1,68 @@
+<!--
+  L1-02 : SIEM and the log pipeline
+  Snippets for the Wazuh MANAGER configuration file /var/ossec/etc/ossec.conf (Wazuh 4.14.11).
+  These are not a complete ossec.conf. Merge each block into the matching place in the existing
+  <ossec_config> and keep everything else as installed.
+
+  Before editing:  cp /var/ossec/etc/ossec.conf /var/ossec/etc/ossec.conf.bak-$(date +%F)
+  After editing:   /var/ossec/bin/wazuh-analysisd -t ; systemctl restart wazuh-manager
+                   ss -ulnp | grep ':514 '        (expect wazuh-remoted listening on udp 514)
+                   tail -n 50 /var/ossec/logs/ossec.log
+
+  Sources added in this chapter:
+    10.10.10.1   MikroTik router (RouterOS 7.x)   syslog udp/514
+    10.10.10.2   FW01 (OPNsense 26.7)             syslog udp/514
+-->
+<ossec_config>
+
+  <!-- 1. Agent channel. Already present after installation; shown so you can see both blocks side by side. -->
+  <remote>
+    <connection>secure</connection>
+    <port>1514</port>
+    <protocol>tcp</protocol>
+    <queue_size>131072</queue_size>
+  </remote>
+
+  <!-- 2. Syslog listener for network devices. ONE block per port/protocol; list every sender
+       in allowed-ips. allowed-ips is a filter, not authentication: UDP source addresses can be spoofed. -->
+  <remote>
+    <connection>syslog</connection>
+    <port>514</port>
+    <protocol>udp</protocol>
+    <local_ip>10.10.10.50</local_ip>
+    <allowed-ips>10.10.10.1</allowed-ips>
+    <allowed-ips>10.10.10.2</allowed-ips>
+  </remote>
+
+  <!-- 3. Archives: store EVERY event, including those that match no rule or a level 0 rule.
+       Turn on only while troubleshooting a source (chapter 3.7 and 4), then turn off again:
+       archives grow fast and may contain sensitive data (user names, URLs, command lines).
+       Files: /var/ossec/logs/archives/archives.log and archives.json -->
+  <global>
+    <logall>no</logall>
+    <logall_json>no</logall_json>
+  </global>
+
+  <!-- 4. Alert threshold: events whose final rule level is below log_alert_level are not written
+       to alerts.json and therefore never reach the indexer or the dashboard.
+       3 is the installed value in the lab (verify yours). Do not raise it to "reduce noise":
+       tune rules instead. -->
+  <alerts>
+    <log_alert_level>3</log_alert_level>
+    <email_alert_level>12</email_alert_level>
+  </alerts>
+
+  <!-- 5. Ruleset: everything in etc/decoders and etc/rules is loaded automatically after the built-in
+       ruleset. Shown for reference, do not duplicate the existing <ruleset> block. -->
+  <!--
+  <ruleset>
+    <decoder_dir>ruleset/decoders</decoder_dir>
+    <rule_dir>ruleset/rules</rule_dir>
+    <rule_exclude>0215-policy_rules.xml</rule_exclude>
+    <list>etc/lists/audit-keys</list>
+    <decoder_dir>etc/decoders</decoder_dir>
+    <rule_dir>etc/rules</rule_dir>
+  </ruleset>
+  -->
+
+</ossec_config>

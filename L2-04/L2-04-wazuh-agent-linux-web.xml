@@ -1,0 +1,52 @@
+<!--
+  L2-04 : Linux forensics and incident response
+  Additions to the centralized agent configuration of the "linux" group, for a Linux web server (SRV-LNX01).
+
+  Where it goes (Wazuh manager 10.10.10.50):
+    Append the <agent_config> block below to /var/ossec/etc/shared/linux/agent.conf,
+    AFTER the BASE-02 block. Keep a backup first. Then validate:
+      /var/ossec/bin/verify-agent-conf -f /var/ossec/etc/shared/linux/agent.conf
+    The agent picks it up at its next sync (a few minutes) and restarts the affected modules.
+
+  Why this is needed:
+    - The agent's installer adds web server logs it detects AT INSTALL TIME. apache2 was installed after the
+      agent (chapter 3.3), so its logs are not collected until added here.
+    - BASE-02's FIM covers /root/.ssh and /home/*/.ssh only. The web server account (www-data) has its home in
+      /var/www, so /var/www/.ssh was a blind spot (chapter 2.8).
+    - The web root was not under FIM at all. A new script file in the web root is the earliest signal of a
+      web shell (rule 102410 in L2-04-wazuh-rules.xml).
+
+  Notes:
+    - log_format "apache" is a documented Wazuh localfile format for Apache logs.
+    - restrict="..." limits FIM in the web root to script extensions, so uploads of images and documents do
+      not flood the manager. Uploaded non-script files are still visible to auditd (key l204_webroot).
+    - report_changes is OFF for the web root (content diffs of client files would be copied to the manager)
+      and ON for SSH keys (the diff shows WHICH key line was added).
+    - When two <directories> entries cover nested paths, the more specific one should apply to its subtree.
+      I did not verify this precedence on 4.14.11; check it with a test file (chapter 10.4).
+  Tested: NOT applied in the writing environment.
+-->
+<agent_config os="Linux">
+
+  <localfile>
+    <log_format>apache</log_format>
+    <location>/var/log/apache2/access.log</location>
+  </localfile>
+
+  <localfile>
+    <log_format>apache</log_format>
+    <location>/var/log/apache2/error.log</location>
+  </localfile>
+
+  <syscheck>
+    <!-- server-side script files anywhere in the web roots -->
+    <directories realtime="yes" check_all="yes" restrict="\.(php[0-9]?|phtml|phar|inc|cgi|pl|py|sh|jsp|jspx)$">/var/www</directories>
+    <!-- SSH keys of the web server account -->
+    <directories realtime="yes" report_changes="yes" check_all="yes">/var/www/.ssh</directories>
+    <!-- maintenance scripts of third-party apps (the cron target in the chapter's case lived here) -->
+    <directories realtime="yes" report_changes="yes" check_all="yes" restrict="\.(sh|py|pl|php|rb)$">/opt</directories>
+    <!-- web server configuration (a new <Directory> with PHP enabled, a new alias...) -->
+    <directories realtime="yes" report_changes="yes" check_all="yes">/etc/apache2</directories>
+  </syscheck>
+
+</agent_config>

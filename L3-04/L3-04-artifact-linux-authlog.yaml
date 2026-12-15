@@ -1,0 +1,53 @@
+name: Custom.Lab.Linux.AuthLogSearch
+author: L3-04 (lab corp.internal)
+description: |
+  L3-04, DFIR at enterprise scale (chapter section 4.3, minute 15-30).
+  Search sshd "Accepted" / "Failed" lines in the host's own auth logs for an IOC (an IP, a user, a key
+  fingerprint) and parse them into columns.
+
+  Why on the host and not only in Wazuh: the host log is the primary record. The SIEM copy can be missing
+  (agent down, decoder change, rotation before shipping). In the scoping hour you ask both and compare.
+
+  Limits:
+  - plain-text auth.log only. Rotated .gz files are skipped (add a gzip accessor branch if you need older days).
+  - Ubuntu 24.04 writes RFC 3339 timestamps in /var/log/auth.log by default as far as I know; older systems
+    write "Jun 17 09:19:40". The regex accepts both; check one line on your host.
+  - commands run with "ssh host 'command'" are NOT in bash history. auth.log shows the session, auditd
+    (BASE-02 rules) shows the commands.
+  Version notes: Velociraptor 0.77.x VQL (glob, foreach, parse_lines, parse_string_with_regex).
+
+type: CLIENT
+
+precondition: SELECT OS FROM info() WHERE OS = "linux"
+
+parameters:
+  - name: AuthGlob
+    default: /var/log/auth.log*
+  - name: LineRegex
+    type: regex
+    default: "sshd\\[[0-9]+\\]: (Accepted|Failed) "
+  - name: IocRegex
+    type: regex
+    description: Only lines that also match this (IP, user name, key fingerprint). Use . for all.
+    default: "10\\.10\\.10\\.22"
+
+sources:
+  - query: |
+      LET files = SELECT OSPath FROM glob(globs=AuthGlob)
+        WHERE NOT IsDir AND NOT OSPath =~ "\\.gz$"
+
+      LET lines = SELECT * FROM foreach(row=files, query={
+          SELECT OSPath, Line FROM parse_lines(filename=OSPath)
+          WHERE Line =~ LineRegex AND Line =~ IocRegex
+        })
+
+      SELECT OSPath,
+             P.Stamp AS Stamp, P.Host AS Host, P.Pid AS Pid, P.Result AS Result,
+             P.Method AS Method, P.User AS User, P.SrcIP AS SrcIP, P.SrcPort AS SrcPort,
+             P.Key AS KeyFingerprint, Line
+      FROM foreach(row=lines, query={
+          SELECT OSPath, Line,
+                 parse_string_with_regex(string=Line,
+                   regex="^(?P<Stamp>[0-9]{4}-[0-9]{2}-[0-9]{2}T[^ ]+|[A-Z][a-z]{2} +[0-9]+ [0-9:]{8}) (?P<Host>[^ ]+) sshd\\[(?P<Pid>[0-9]+)\\]: (?P<Result>Accepted|Failed) (?P<Method>[^ ]+) for (?:invalid user )?(?P<User>[^ ]+) from (?P<SrcIP>[^ ]+) port (?P<SrcPort>[0-9]+)(?: ssh2(?:: [A-Z0-9-]+ (?P<Key>SHA256:[^ ]+))?)?") AS P
+          FROM scope()
+        })

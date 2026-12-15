@@ -1,0 +1,7 @@
+hostname,platform,role,site,canary,location
+DC01,windows,dc,lab,yes,
+WS01,windows,workstation,lab,yes,
+WS02,windows,workstation,lab,no,
+SRV-LNX01,linux,server,lab,yes,
+FW01,syslog,firewall,lab,no,10.10.10.2
+MikroTik,syslog,router,lab,no,10.10.10.1

@@ -1,0 +1,54 @@
+<!--
+  L1-07 : Endpoint alerts - additions to the shared agent configuration of group "windows".
+
+  Already collected before this chapter (do not add them again):
+    BASE-01 : Microsoft-Windows-Sysmon/Operational, Microsoft-Windows-PowerShell/Operational (4103, 4104),
+              Microsoft-Windows-TaskScheduler/Operational, Microsoft-Windows-WMI-Activity/Operational
+    L1-04   : Microsoft-Windows-VHDMP/Operational
+    L1-05   : Microsoft-Windows-Windows Defender/Operational (query 1116-1119, 5001, 5007, 5010, 5012)
+
+  This file adds:
+    1. "Windows PowerShell" (the classic log). Event 400 = engine start, with EngineVersion and HostApplication
+       (the full command line, including -EncodedCommand). Event 403 = engine stop. 600 (provider start) and
+       800 (pipeline execution, written when module logging is on) are left out on purpose: 800 duplicates 4103
+       and is the noisiest event in this log.
+    2. "PowerShellCore/Operational" : PowerShell 7 (pwsh.exe) writes 4103/4104 HERE, not in
+       Microsoft-Windows-PowerShell/Operational. The channel exists only after the PowerShell 7 event manifest is
+       registered (the MSI does it; for a zip install run  & "$PSHOME\RegisterManifest.ps1"  elevated).
+       If PowerShell 7 is not installed the agent logs a warning that the channel is missing; harmless.
+    3. The L1-05 Defender query EXTENDED with the ASR events 1121 (block) and 1122 (audit) and 1129 (user
+       override in warn mode). Replace the L1-05 <localfile> for the Defender channel with the one below; do not
+       keep both, or the agent may read the channel twice.
+
+  Where: Wazuh manager 10.10.10.50, root.
+    1. Edit /var/ossec/etc/shared/windows/agent.conf and paste the three <localfile> blocks INSIDE the existing
+       <agent_config os="Windows"> element; delete the old Defender <localfile> from L1-05.
+    2. /var/ossec/bin/verify-agent-conf
+    3. Agents pull the new shared config within minutes. Check on WS01:
+         Select-String -Path 'C:\Program Files (x86)\ossec-agent\shared\agent.conf' -Pattern 'PowerShellCore|Windows PowerShell|1121'
+  Verify end to end (WS01):
+    powershell.exe -NoProfile -Command "Write-Output L107-CLASSIC"      -> "Windows PowerShell" 400 with the command line
+    Search in Wazuh:  agent.name:WS01 and data.win.system.channel:"Windows PowerShell" and data.win.system.eventID:400
+  Volume: 400/403 = two events per PowerShell start. On a client that is a few hundred per day; on a server with
+  monitoring agents that call PowerShell every minute it can be thousands. Measure before rolling out to a client.
+-->
+<agent_config os="Windows">
+
+  <localfile>
+    <location>Windows PowerShell</location>
+    <log_format>eventchannel</log_format>
+    <query>Event/System[EventID=400 or EventID=403]</query>
+  </localfile>
+
+  <localfile>
+    <location>PowerShellCore/Operational</location>
+    <log_format>eventchannel</log_format>
+  </localfile>
+
+  <localfile>
+    <location>Microsoft-Windows-Windows Defender/Operational</location>
+    <log_format>eventchannel</log_format>
+    <query>Event/System[EventID=1116 or EventID=1117 or EventID=1118 or EventID=1119 or EventID=1121 or EventID=1122 or EventID=1129 or EventID=5001 or EventID=5007 or EventID=5010 or EventID=5012]</query>
+  </localfile>
+
+</agent_config>

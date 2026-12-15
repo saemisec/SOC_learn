@@ -1,0 +1,39 @@
+# L3-08 : SOC engineering and architecture
+# A short self-assessment sheet in the spirit of SOC-CMM: 5 domains, 5 questions each (chapter sections 2.6 and 4).
+# This is NOT the SOC-CMM tool. The official model (soc-cmm.com) has 5 domains and, in recent versions, 27 aspects
+# with many questions each; it scores maturity 0-5 for all domains and capability 0-3 for technology and services.
+# The version number (2.4 in secondary sources, December 2026) was not confirmed on soc-cmm.com: check before use.
+# The questions below are this handbook's own wording, written to be answered in one meeting.
+# Use the official tool for a real assessment or a certification.
+#
+# Scale used here (maturity only):
+#   0 = does not exist            1 = ad hoc, depends on one person     2 = exists and is repeated, not written
+#   3 = written, followed, owned  4 = measured, numbers drive change    5 = continuously improved, reviewed
+# Evidence rule: a score above 1 needs something you can show (a document, a ticket, a query result).
+# day0 and day90 are the scores of the case study in chapter section 4. Domain average = sum / 5.
+domain,id,question,evidence_to_ask_for,day0,day90
+business,B1,Is there a signed charter that says what the SOC is responsible for and what it may do during an incident,the charter with a signature and a date,1,3
+business,B2,Are the crown jewels listed and agreed with the business owners,asset list with owner names,0,2
+business,B3,Does the SOC report to management on a fixed schedule with numbers that led to a decision,the last two reports and one decision that followed,1,3
+business,B4,Is there a budget line for people and tooling for the next 12 months,approved budget or plan,0,2
+business,B5,Are legal and contractual requirements for logging and retention written down,retention table with the source of each requirement,0,2
+people,P1,Are roles and on-call duties assigned by name with a deputy,roster and escalation list,1,2
+people,P2,Does every analyst have a training plan tied to the use cases they handle,training plan and what was completed,0,2
+people,P3,Can the SOC keep working when the most experienced person is away for two weeks,handover notes and the last absence,0,1
+people,P4,Is the analyst workload measured and inside what the team can handle,tickets per analyst per day for a month,1,2
+people,P5,Is knowledge about this environment written where the next analyst finds it,knowledge base with recent edits,0,2
+process,R1,Is there a triage procedure and is a sample of tickets reviewed for quality,procedure and the last review with findings,0,3
+process,R2,Does every live use case have a runbook,catalog report with zero missing runbooks,0,2
+process,R3,Is there an incident response plan with severity levels and pre-approved actions,plan and the date of the last exercise,1,3
+process,R4,Are detections managed through a life cycle with tests and retirement,catalog with states and test dates,0,2
+process,R5,Is every false positive pattern fed back into tuning within a fixed time,tuning tickets linked to closed alerts,0,2
+technology,T1,Are the log sources of all crown jewels onboarded and proven with a test event,canary results per source,2,3
+technology,T2,Is source health monitored and does silence raise an alert,silence check output and the last alert,1,3
+technology,T3,Is retention defined per data type and enforced by policy,ISM policy and the oldest searchable day,1,2
+technology,T4,Can an analyst pivot from an alert to the raw events and to network data in minutes,a timed walk-through,0,2
+technology,T5,Is the SIEM platform itself patched backed up and access-controlled,version list and backup restore test and user list,1,3
+services,S1,Security monitoring: are alerts triaged every working day within a target time,MTTA and the queue age for a month,1,3
+services,S2,Incident response: was the last incident handled by the plan and reviewed afterwards,incident report and lessons learned,0,2
+services,S3,Threat hunting: was at least one documented hunt done in the last quarter,hunt report,0,1
+services,S4,Threat intelligence: are intelligence requirements written and feeds reviewed,requirement list and feed review,0,1
+services,S5,Detection engineering: were detections added tuned or retired last month from evidence,change log of the catalog,0,2

@@ -1,0 +1,506 @@
+# L2-06 : Detecting attacks on Active Directory
+# Portable Sigma versions of the L2-06 Wazuh rules (L2-06-wazuh-rules.xml). One YAML document per rule, "---" between.
+# BASE-03-sigma-rules.yml already has: Kerberoasting RC4, AS-REP RC4, DCSync 4662, built-in privileged group, NTLM on DC, DES.
+# This file adds what L2-06 needs and does not repeat those.
+#
+# Logsource: product windows, service security / system / sysmon. Field names = EventData names of the channel.
+# Convert (sigma-cli 1.x with pySigma; versions not pinned here, check `sigma version`):
+#   sigma convert -t lucene -p ecs_windows L2-06/L2-06-sigma-rules.yml
+# Correlation rules (spray, enumeration) use the Sigma correlation format (Sigma specification v2). Not every backend
+# converts correlations; the Wazuh equivalent is frequency + same_field/different_field.
+# ATT&CK v20.1 tags. Tactic slugs follow v20.1 names (credential-access, persistence, privilege-escalation,
+# lateral-movement, stealth, defense-impairment). Not converted or run by the author: first lab run is the test.
+# Placeholders: lists of Tier 0 accounts and DC host names are written inline for the lab; at a client, use the
+# backend's list/lookup feature instead of editing the YAML.
+
+title: L2-06 Kerberos Pre-Auth Failure (wrong password)
+id: 2c6f0a10-6e1d-4b8a-9f51-0d6a26000001
+name: l206_kerberos_preauth_failed
+status: experimental
+description: Building block for spray detection. 4771 with failure code 0x18 (KDC_ERR_PREAUTH_FAILED) for a user account.
+author: SOC_learn L2-06
+date: 2026-12-13
+tags:
+    - attack.credential-access
+    - attack.t1110
+logsource:
+    product: windows
+    service: security
+detection:
+    selection:
+        EventID: 4771
+        Status: '0x18'
+    filter_machine:
+        TargetUserName|endswith: '$'
+    condition: selection and not filter_machine
+falsepositives:
+    - Users typing a wrong password (that is why this is a building block, not an alert)
+level: informational
+---
+title: L2-06 Kerberos Password Spray From One Source
+id: 2c6f0a10-6e1d-4b8a-9f51-0d6a26000002
+status: experimental
+description: Ten or more DIFFERENT accounts fail Kerberos pre-authentication from one client address within 5 minutes.
+author: SOC_learn L2-06
+date: 2026-12-13
+tags:
+    - attack.credential-access
+    - attack.t1110.003
+correlation:
+    type: value_count
+    rules:
+        - l206_kerberos_preauth_failed
+    group-by:
+        - IpAddress
+    timespan: 5m
+    condition:
+        field: TargetUserName
+        gte: 10
+falsepositives:
+    - A shared host (Citrix, RDS, jump host) after a password policy change, with many users mistyping
+    - A misconfigured service iterating over a list of stale accounts
+    - NAT or a proxy in front of many clients (all failures share one address)
+level: high
+---
+title: L2-06 NTLM Wrong Password (DC credential validation)
+id: 2c6f0a10-6e1d-4b8a-9f51-0d6a26000003
+name: l206_ntlm_bad_password
+status: experimental
+description: Building block. 4776 with status 0xC000006A (wrong password) on a DC.
+author: SOC_learn L2-06
+date: 2026-12-13
+tags:
+    - attack.credential-access
+    - attack.t1110
+logsource:
+    product: windows
+    service: security
+detection:
+    selection:
+        EventID: 4776
+        Status: '0xc000006a'
+    condition: selection
+falsepositives:
+    - Normal typing errors
+level: informational
+---
+title: L2-06 NTLM Password Spray By Workstation Name
+id: 2c6f0a10-6e1d-4b8a-9f51-0d6a26000004
+status: experimental
+description: |
+    Ten or more different accounts with a wrong NTLM password from one client workstation name in 5 minutes.
+    Workstation is sent by the client: it can be fake or empty. Pivot to 4625 on the target server for the IP.
+author: SOC_learn L2-06
+date: 2026-12-13
+tags:
+    - attack.credential-access
+    - attack.t1110.003
+correlation:
+    type: value_count
+    rules:
+        - l206_ntlm_bad_password
+    group-by:
+        - Workstation
+    timespan: 5m
+    condition:
+        field: TargetUserName
+        gte: 10
+falsepositives:
+    - Mail or VPN gateways that validate many users over NTLM and present one name
+level: high
+---
+title: L2-06 Service Ticket Refused Etype Not Supported (AES-only domain)
+id: 2c6f0a10-6e1d-4b8a-9f51-0d6a26000005
+status: experimental
+description: |
+    4769 failure 0xE (KDC_ERR_ETYPE_NOTSUPP) for a user SPN. In a domain that enforces AES after the 2026 RC4 changes
+    (CVE-2026-20833), a Kerberoasting tool that insists on RC4 gets this instead of a 0x17 ticket.
+author: SOC_learn L2-06
+date: 2026-12-13
+tags:
+    - attack.credential-access
+    - attack.t1558.003
+logsource:
+    product: windows
+    service: security
+detection:
+    selection:
+        EventID: 4769
+        Status: '0xe'
+    filter_machine:
+        ServiceName|endswith: '$'
+    condition: selection and not filter_machine
+falsepositives:
+    - Old clients or appliances that only offer RC4 after enforcement (the KDCSVC 201-209 System events name them)
+level: medium
+---
+title: L2-06 Kerberos Ticket For Client In Untrusted Segment
+id: 2c6f0a10-6e1d-4b8a-9f51-0d6a26000006
+status: experimental
+description: A TGT or service ticket was issued to a client in a segment that should never authenticate to the DC (lab 10.10.99.0/24).
+author: SOC_learn L2-06
+date: 2026-12-13
+tags:
+    - attack.initial-access
+    - attack.t1078.002
+logsource:
+    product: windows
+    service: security
+detection:
+    selection:
+        EventID:
+            - 4768
+            - 4769
+        IpAddress|cidr: '10.10.99.0/24'
+    selection_v6mapped:
+        EventID:
+            - 4768
+            - 4769
+        IpAddress|startswith: '::ffff:10.10.99.'
+    condition: selection or selection_v6mapped
+falsepositives:
+    - A segment that was re-purposed without updating the rule (document the segment list)
+level: high
+---
+title: L2-06 SPN Added To User Object (targeted Kerberoasting prep)
+id: 2c6f0a10-6e1d-4b8a-9f51-0d6a26000007
+status: experimental
+description: 5136, servicePrincipalName value added on a user. Needs the audit SACL from L2-06-Set-L206AuditAdditions.ps1.
+author: SOC_learn L2-06
+date: 2026-12-13
+tags:
+    - attack.credential-access
+    - attack.t1558.003
+    - attack.persistence
+    - attack.t1098
+logsource:
+    product: windows
+    service: security
+detection:
+    selection:
+        EventID: 5136
+        ObjectClass: 'user'
+        AttributeLDAPDisplayName: 'servicePrincipalName'
+        OperationType: '%%14674'
+    condition: selection
+falsepositives:
+    - Installing or moving a service that runs as a domain user (SQL, IIS app pool); match with a change ticket
+level: high
+---
+title: L2-06 TGT Without Pre-Authentication (any etype)
+id: 2c6f0a10-6e1d-4b8a-9f51-0d6a26000008
+status: experimental
+description: 4768 with PreAuthType 0. AES AS-REPs are crackable too, only slower. BASE-03 covers the RC4 case.
+author: SOC_learn L2-06
+date: 2026-12-13
+tags:
+    - attack.credential-access
+    - attack.t1558.004
+logsource:
+    product: windows
+    service: security
+detection:
+    selection:
+        EventID: 4768
+        PreAuthType: '0'
+    filter_machine:
+        TargetUserName|endswith: '$'
+    condition: selection and not filter_machine
+falsepositives:
+    - Old UNIX/Java Kerberos clients bound to accounts with DONT_REQ_PREAUTH (inventory them and fix the account)
+level: high
+---
+title: L2-06 Kerberos Pre-Authentication Disabled On Account
+id: 2c6f0a10-6e1d-4b8a-9f51-0d6a26000009
+status: experimental
+description: 4738 shows "'Don't Require Preauth' - Enabled" in UserAccountControl. Message text depends on rendering; see chapter section 10.
+author: SOC_learn L2-06
+date: 2026-12-13
+tags:
+    - attack.credential-access
+    - attack.t1558.004
+    - attack.persistence
+    - attack.t1098
+logsource:
+    product: windows
+    service: security
+detection:
+    selection:
+        EventID: 4738
+        UserAccountControl|contains: "Don't Require Preauth' - Enabled"
+    condition: selection
+falsepositives:
+    - Admin enabling it for a legacy application on purpose (should be a documented exception)
+level: high
+---
+title: L2-06 NewCredentials Logon Via Seclogo (pass-the-hash or runas /netonly)
+id: 2c6f0a10-6e1d-4b8a-9f51-0d6a26000010
+status: experimental
+description: 4624 logon type 9 with logon process seclogo on the SOURCE host. Pass-the-hash tools that spawn a process with injected NTLM credentials produce this, and so does runas /netonly.
+author: SOC_learn L2-06
+date: 2026-12-13
+tags:
+    - attack.lateral-movement
+    - attack.t1550.002
+logsource:
+    product: windows
+    service: security
+detection:
+    selection:
+        EventID: 4624
+        LogonType: 9
+        LogonProcessName|startswith: 'seclogo'
+    condition: selection
+falsepositives:
+    - Admins using runas /netonly to reach another domain or a management tool
+    - Some monitoring and backup agents that use NewCredentials logons
+level: medium
+---
+title: L2-06 Tier 0 Account NTLM Network Logon
+id: 2c6f0a10-6e1d-4b8a-9f51-0d6a26000011
+status: experimental
+description: A Tier 0 account logs on over the network with NTLM. Tier 0 should use Kerberos and only Tier 0 hosts. Replace the inline list with a lookup at a client.
+author: SOC_learn L2-06
+date: 2026-12-13
+tags:
+    - attack.lateral-movement
+    - attack.t1550.002
+    - attack.t1078.002
+logsource:
+    product: windows
+    service: security
+detection:
+    selection:
+        EventID: 4624
+        LogonType: 3
+        AuthenticationPackageName: 'NTLM'
+        TargetUserName:
+            - 't0.admin'
+            - 'Administrator'
+            - 'svc-sql'
+    condition: selection
+falsepositives:
+    - Access by IP address instead of name (Kerberos needs a name and SPN, so \\10.10.10.10\share falls back to NTLM)
+    - Legacy applications that only speak NTLM
+level: high
+---
+title: L2-06 LSASS Opened With Credential-Dumping Access Mask
+id: 2c6f0a10-6e1d-4b8a-9f51-0d6a26000012
+status: experimental
+description: Sysmon 10, target lsass.exe, access masks used by credential dumpers. Needs L2-06-sysmon-lsass-fragment.xml.
+author: SOC_learn L2-06
+date: 2026-12-13
+tags:
+    - attack.credential-access
+    - attack.t1003.001
+logsource:
+    product: windows
+    category: process_access
+detection:
+    selection:
+        TargetImage|endswith: '\lsass.exe'
+        GrantedAccess:
+            - '0x1010'
+            - '0x1410'
+            - '0x1438'
+            - '0x143a'
+            - '0x1fffff'
+            - '0x1f3fff'
+            - '0x1f1fff'
+            - '0x40'
+    filter_system:
+        SourceImage|endswith:
+            - '\MsMpEng.exe'
+            - '\wininit.exe'
+            - '\csrss.exe'
+            - '\wmiprvse.exe'
+            - '\Sysmon64.exe'
+            - '\wazuh-agent.exe'
+    condition: selection and not filter_system
+falsepositives:
+    - EDR and AV products, backup agents, Task Manager "create dump file" by an admin, crash handlers (WerFault.exe)
+level: high
+---
+title: L2-06 Replication Rights Granted On Domain Head (DCSync backdoor)
+id: 2c6f0a10-6e1d-4b8a-9f51-0d6a26000013
+status: experimental
+description: 5136 on the domainDNS object, nTSecurityDescriptor written, new value references a replication extended right GUID.
+author: SOC_learn L2-06
+date: 2026-12-13
+tags:
+    - attack.defense-impairment
+    - attack.t1222.001
+    - attack.credential-access
+    - attack.t1003.006
+logsource:
+    product: windows
+    service: security
+detection:
+    selection:
+        EventID: 5136
+        ObjectClass: 'domainDNS'
+        AttributeLDAPDisplayName: 'nTSecurityDescriptor'
+        AttributeValue|contains:
+            - '1131f6aa-9c07-11d1-f79f-00c04fc2dcd2'
+            - '1131f6ad-9c07-11d1-f79f-00c04fc2dcd2'
+            - '89e95b76-444d-4c62-991a-0facbeda640c'
+    condition: selection
+falsepositives:
+    - Entra Connect / AD sync account setup, new DC promotion, backup or identity products that replicate (documented change)
+    - Any unrelated ACL change of the domain head: the new SDDL contains the EXISTING replication ACEs too. Compare old vs new value
+level: critical
+---
+title: L2-06 AdminSDHolder ACL Modified
+id: 2c6f0a10-6e1d-4b8a-9f51-0d6a26000014
+status: experimental
+description: 5136 on CN=AdminSDHolder, nTSecurityDescriptor. SDProp copies it to all protected objects (default every 60 min).
+author: SOC_learn L2-06
+date: 2026-12-13
+tags:
+    - attack.persistence
+    - attack.t1098
+    - attack.defense-impairment
+    - attack.t1222.001
+logsource:
+    product: windows
+    service: security
+detection:
+    selection:
+        EventID: 5136
+        ObjectDN|startswith: 'CN=AdminSDHolder,CN=System,'
+        AttributeLDAPDisplayName: 'nTSecurityDescriptor'
+    condition: selection
+falsepositives:
+    - Rare documented changes (delegation products, Exchange setup in older versions)
+level: critical
+---
+title: L2-06 GPO Gains Scheduled Task Preference
+id: 2c6f0a10-6e1d-4b8a-9f51-0d6a26000015
+status: experimental
+description: 5136 on a groupPolicyContainer whose extension names now include the Scheduled Tasks preference CSE.
+author: SOC_learn L2-06
+date: 2026-12-13
+tags:
+    - attack.privilege-escalation
+    - attack.t1484.001
+    - attack.execution
+    - attack.t1053.005
+logsource:
+    product: windows
+    service: security
+detection:
+    selection:
+        EventID: 5136
+        ObjectClass: 'groupPolicyContainer'
+        AttributeLDAPDisplayName:
+            - 'gPCMachineExtensionNames'
+            - 'gPCUserExtensionNames'
+        AttributeValue|contains: 'AADCED64-746C-4633-A97C-D61349046527'
+    condition: selection
+falsepositives:
+    - Admins deploying a scheduled task by GPO on purpose (common for maintenance tasks); match with a change
+level: high
+---
+title: L2-06 GPO Link Changed
+id: 2c6f0a10-6e1d-4b8a-9f51-0d6a26000016
+status: experimental
+description: 5136 writes gPLink on an OU, the domain or a site.
+author: SOC_learn L2-06
+date: 2026-12-13
+tags:
+    - attack.privilege-escalation
+    - attack.t1484.001
+logsource:
+    product: windows
+    service: security
+detection:
+    selection:
+        EventID: 5136
+        AttributeLDAPDisplayName: 'gPLink'
+    condition: selection
+falsepositives:
+    - Normal GPO administration. Raise severity when the OU is Domain Controllers or the domain head
+level: medium
+---
+title: L2-06 Remote Command Service On Domain Controller
+id: 2c6f0a10-6e1d-4b8a-9f51-0d6a26000017
+status: experimental
+description: 7045 on a DC whose image path is a cmd one-liner that echoes a command and redirects to a local admin share (remote execution over SCM). INC-2027-006 shape.
+author: SOC_learn L2-06
+date: 2026-12-13
+tags:
+    - attack.execution
+    - attack.t1569.002
+    - attack.lateral-movement
+    - attack.t1021.002
+logsource:
+    product: windows
+    service: system
+detection:
+    selection:
+        Provider_Name: 'Service Control Manager'
+        EventID: 7045
+        Computer|startswith: 'DC'
+    selection_shape:
+        - ImagePath|contains|all:
+              - '/Q'
+              - '/c'
+              - 'echo'
+        - ImagePath|contains: '\\127.0.0.1\'
+    condition: selection and selection_shape
+falsepositives:
+    - Very rare on a DC. Some legacy deployment tools use cmd-wrapped services; they have stable names
+level: critical
+---
+title: L2-06 Service Account Logon From Undocumented Source
+id: 2c6f0a10-6e1d-4b8a-9f51-0d6a26000018
+status: experimental
+description: A service account logs on over the network from an address not in its documented source list. Inline lists are lab values; use lookups at a client.
+author: SOC_learn L2-06
+date: 2026-12-13
+tags:
+    - attack.persistence
+    - attack.t1078.002
+logsource:
+    product: windows
+    service: security
+detection:
+    selection:
+        EventID: 4624
+        LogonType: 3
+        TargetUserName:
+            - 'svc-sql'
+            - 'svc-legacy'
+            - 'svc-backup-old'
+    filter_documented:
+        IpAddress:
+            - '10.10.10.10'
+            - '127.0.0.1'
+            - '::1'
+    condition: selection and not filter_documented
+falsepositives:
+    - A new application server that nobody added to the source list (the list is the control; update it)
+level: high
+---
+title: L2-06 Kerberos Ticket Integrity Failure (forged or stale TGT)
+id: 2c6f0a10-6e1d-4b8a-9f51-0d6a26000019
+status: experimental
+description: 4768/4769 failure 0x1F (KRB_AP_ERR_BAD_INTEGRITY). After a double krbtgt reset, the trace of a golden ticket still being replayed.
+author: SOC_learn L2-06
+date: 2026-12-13
+tags:
+    - attack.credential-access
+    - attack.t1558.001
+logsource:
+    product: windows
+    service: security
+detection:
+    selection:
+        EventID:
+            - 4768
+            - 4769
+        Status: '0x1f'
+    condition: selection
+falsepositives:
+    - Short burst right after a planned krbtgt reset in a multi-DC domain (replication lag)
+level: high

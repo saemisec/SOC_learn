@@ -1,0 +1,34 @@
+## L2-04 : Linux forensics and incident response
+## Additional auditd watches for a Linux WEB server. Adds to BASE-02-audit.rules; does not replace it.
+##
+## Install on SRV-LNX01 (Ubuntu 24.04), as root:
+##   install -m 0640 L2-04-audit.rules /etc/audit/rules.d/55-l204.rules
+##   augenrules --load
+##   auditctl -l | grep -c l204        # expect 7
+##
+## File name 55-l204.rules sorts AFTER 50-base02.rules. That matters only for syscall rules (first match wins);
+## these are all watches on paths, which BASE-02 does not watch, so they do not compete.
+## BASE-02 already watches /etc/ld.so.preload (key base02_preload), /root/.ssh, cron, systemd and PAM.
+##
+## A watch on a path whose PARENT does not exist fails to load. /var/www exists only after apache2 or nginx is
+## installed. "-c" in BASE-02's file keeps loading after an error; check the count above after every load.
+##
+## Keys (L2-04-wazuh-rules.xml depends on them):
+##   l204_webroot   writes and attribute changes in the web root
+##   l204_svc_ssh   SSH keys of the web server account (home /var/www on Debian/Ubuntu)
+##   l204_opt       writes under /opt (third-party apps and their maintenance scripts)
+##   l204_localbin  writes in /usr/local/bin and /usr/local/sbin
+##   l204_libdir    writes in the system library directory (preload libraries are dropped here)
+##   l204_webcfg    web server configuration
+##
+## Volume: l204_webroot fires on every legitimate upload and deploy, l204_libdir on every package upgrade.
+## The Wazuh rules keep package managers and the web user's uploads of non-script files at low level.
+## Tested: NOT loaded in the writing environment. Read and test in the lab.
+
+-w /var/www/html/ -p wa -k l204_webroot
+-w /var/www/.ssh/ -p wa -k l204_svc_ssh
+-w /opt/ -p wa -k l204_opt
+-w /usr/local/bin/ -p wa -k l204_localbin
+-w /usr/local/sbin/ -p wa -k l204_localbin
+-w /usr/lib/x86_64-linux-gnu/ -p wa -k l204_libdir
+-w /etc/apache2/ -p wa -k l204_webcfg

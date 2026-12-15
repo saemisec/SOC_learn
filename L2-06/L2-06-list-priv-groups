@@ -1,0 +1,11 @@
+IT-Admins:custom global group nested into Domain Admins (BASE-03, INC-2027-006)
+Domain Admins:built-in RID 512
+Enterprise Admins:built-in RID 519
+Schema Admins:built-in RID 518
+Administrators:built-in alias S-1-5-32-544
+Account Operators:built-in alias S-1-5-32-548
+Server Operators:built-in alias S-1-5-32-549
+Backup Operators:built-in alias S-1-5-32-551
+Print Operators:built-in alias S-1-5-32-550
+DnsAdmins:control of the DNS service on DCs
+Group Policy Creator Owners:can create GPOs

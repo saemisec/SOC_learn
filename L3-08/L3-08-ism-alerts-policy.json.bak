@@ -1,0 +1,45 @@
+{
+  "_comment": "L3-08 tiered retention for wazuh-alerts-* in the 500-person design (Wazuh indexer 4.14.x, OpenSearch ISM). Remove this _comment key before sending; ISM rejects unknown keys. Tiers: hot 0-30 d (2 copies), warm 30-90 d (read-only, merged, still 2 copies and searchable), day 90: snapshot to the repository l308_cold, day 92: delete from the cluster. The snapshot stays in the repository; delete snapshots older than 365 d with a snapshot management policy or a cron job, ISM does not do it. Before applying: 1) set path.repo in opensearch.yml on EVERY indexer node and restart them, 2) register the repository: curl -k -u admin -X PUT 'https://127.0.0.1:9200/_snapshot/l308_cold' -H 'Content-Type: application/json' -d '{\"type\":\"fs\",\"settings\":{\"location\":\"/mnt/siem-cold\",\"compress\":true}}' , 3) apply: curl -k -u admin -X PUT 'https://127.0.0.1:9200/_plugins/_ism/policies/l308-alerts-tiered' -H 'Content-Type: application/json' -d @policy.json . Verify: curl -k -u admin 'https://127.0.0.1:9200/_plugins/_ism/explain/wazuh-alerts-*?pretty' and curl -k -u admin 'https://127.0.0.1:9200/_cat/snapshots/l308_cold?v' . priority 200 wins over the L1-02 lab policy (priority 100) for NEW indices only; existing indices keep their policy until you change it with _plugins/_ism/change_policy. In the single-node lab replica_count 1 leaves the cluster yellow: use 0 there. The values 30/90/365 are design values of the chapter; a client's legal and contractual requirements override them.",
+  "policy": {
+    "description": "L3-08: wazuh-alerts hot 30d, warm to 90d, snapshot at 90d, delete from cluster at 92d",
+    "default_state": "hot",
+    "states": [
+      {
+        "name": "hot",
+        "actions": [
+          { "replica_count": { "number_of_replicas": 1 } }
+        ],
+        "transitions": [
+          { "state_name": "warm", "conditions": { "min_index_age": "30d" } }
+        ]
+      },
+      {
+        "name": "warm",
+        "actions": [
+          { "read_only": {} },
+          { "force_merge": { "max_num_segments": 1 } }
+        ],
+        "transitions": [
+          { "state_name": "cold_snapshot", "conditions": { "min_index_age": "90d" } }
+        ]
+      },
+      {
+        "name": "cold_snapshot",
+        "actions": [
+          { "snapshot": { "repository": "l308_cold", "snapshot": "wazuh-alerts" } }
+        ],
+        "transitions": [
+          { "state_name": "delete", "conditions": { "min_index_age": "92d" } }
+        ]
+      },
+      {
+        "name": "delete",
+        "actions": [ { "delete": {} } ],
+        "transitions": []
+      }
+    ],
+    "ism_template": [
+      { "index_patterns": ["wazuh-alerts-*"], "priority": 200 }
+    ]
+  }
+}

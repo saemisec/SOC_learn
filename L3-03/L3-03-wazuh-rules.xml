@@ -1,0 +1,108 @@
+<!--
+  L3-03 : Validation through adversary emulation
+  Rules added BECAUSE of the gaps that the EP-2027-01 baseline run (R1, 2027-05-06) exposed (chapter section 3.6).
+  Every rule here is the "after" side of a before/after coverage pair. The "before" state is in
+  L3-03-navigator-before.json; the "after" state (with these rules in place) is in L3-03-navigator-after.json.
+
+  Rule ID range used by L3-03 : 103300-103399. Earlier ranges: L3-01 103100-103199, L3-02 103200-103299,
+  L3-08 103800-103899, L1-07 101700-101799, L2-02 102200-102299, L2-06 102600-102699.
+
+  Install on the Wazuh manager (10.10.10.50), root:
+    cp L3-03-wazuh-rules.xml /var/ossec/etc/rules/
+    chown wazuh:wazuh /var/ossec/etc/rules/L3-03-wazuh-rules.xml && chmod 660 /var/ossec/etc/rules/L3-03-wazuh-rules.xml
+    /var/ossec/bin/wazuh-analysisd -t && systemctl restart wazuh-manager
+  Requires the earlier rule files (parents): L1-02 (61603/61618 Sysmon 1), L1-07 (61138 System 7045),
+  L2-06 Sysmon ImageLoad fragment (61607 Sysmon 7) and the lsass fragment, and the JSON localfile block of L3-01.
+
+  Built against the Wazuh 4.14.11 ruleset and ATT&CK v20.1.
+  Shadowing (L1-02 section 2.6): test every rule with /var/ossec/bin/wazuh-logtest -v before relying on it. Several
+  parents below are INFERRED and flagged in chapter section 10.4.
+-->
+
+<!-- ============================ Emulation marker (like L3-08 103810) ============================ -->
+<!-- The canary echo that wraps every step: lets you remove test alerts from the monthly scorecard. A marker is a
+     label, not an allow-list: the real detections still fire, which is the whole point of the exercise. -->
+<group name="local,l303,l303_emu,lab_health,">
+
+  <rule id="103300" level="3">
+    <if_sid>61603, 61618</if_sid>
+    <field name="win.eventdata.commandLine" type="pcre2">L303-EMU-S\d{2}C?-\d{8}T\d{6}Z</field>
+    <description>L3-03: emulation marker on $(win.system.computer): $(win.eventdata.commandLine)</description>
+    <group>l303_emu,</group>
+  </rule>
+
+</group>
+
+<!-- ============================ Gaps closed after R1 ============================ -->
+<group name="local,l303,l303_coverage,windows,sysmon,">
+
+  <!-- S03 gap: L3-01 103130 only matches the ADMIN$ output shape of wmiexec. A WmiPrvSE parent spawning any
+       interpreter child is a broader, lower-confidence signal. Level 10, not 13: on its own it is "suspicious,
+       look", not "incident". Excludes the SCCM/known-good WmiPrvSE children seen in the R1 baseline. -->
+  <rule id="103320" level="10">
+    <if_sid>61603, 61618</if_sid>
+    <field name="win.eventdata.parentImage" type="pcre2">(?i)\\wmiprvse\.exe$</field>
+    <field name="win.eventdata.originalFileName" type="pcre2">(?i)^(?:cmd|powershell|pwsh|wscript|cscript|mshta|rundll32)\.exe$</field>
+    <description>L3-03 (S03): WmiPrvSE spawned $(win.eventdata.originalFileName) on $(win.system.computer) (user $(win.eventdata.user)): $(win.eventdata.commandLine)</description>
+    <mitre>
+      <id>T1047</id>
+    </mitre>
+  </rule>
+
+  <!-- S06 gap: L3-01 103138 catches the relocated EXE (OriginalFileName of a System32 binary outside C:\Windows).
+       The DLL-load half was blind until the Sysmon ImageLoad fragment (L2-06) was merged. 61607 = Sysmon 7.
+       A system DLL name loaded from a user-writable folder is the side-loading signal.
+       61607 is INFERRED as the Sysmon-7 parent (section 10.4): confirm with logtest. -->
+  <rule id="103340" level="12">
+    <if_sid>61607</if_sid>
+    <field name="win.eventdata.imageLoaded" type="pcre2">(?i)^c:\\users\\.*\\(?:amsi|msimg32|version|dbghelp|wininet|profapi|edputil|cryptsp|userenv)\.dll$</field>
+    <description>L3-03 (S06): system DLL $(win.eventdata.imageLoaded) loaded from a user folder by $(win.eventdata.image) on $(win.system.computer) (side-loading)</description>
+    <mitre>
+      <id>T1574.001</id>
+    </mitre>
+  </rule>
+
+  <!-- S08 gap: the lab had a shadow-copy DELETE rule (L2-02 102213, T1490) but no CREATE rule. Creating a shadow copy
+       is a normal backup action, so this is deliberately not an incident on its own: level 8, and only on a DC, where
+       ntdsutil/vssadmin shadow creation is a strong pre-step of an NTDS theft (T1003.003). Pair with 4662 on the DC. -->
+  <rule id="103330" level="8">
+    <if_sid>61603, 61618</if_sid>
+    <field name="win.system.computer" type="pcre2">(?i)^dc\d+(\.|$)</field>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)(?:vssadmin(?:\.exe)?"?\s+create\s+shadow|ntdsutil|diskshadow|win32_shadowcopy.*create)</field>
+    <description>L3-03 (S08): volume shadow copy or NTDS export staged on DC $(win.system.computer) by $(win.eventdata.user): $(win.eventdata.commandLine)</description>
+    <mitre>
+      <id>T1003.003</id>
+    </mitre>
+  </rule>
+
+  <!-- S10 gap: no RMM detection existed (L3-01 backlog B-012). This matches known remote-access tool binaries by
+       OriginalFileName/Product, wherever they run. Maintain the list; it is the weak point. Level 8 = benign on an
+       approved admin host, so pair with a CDB allowlist of sanctioned RMM tools per host in production. -->
+  <rule id="103360" level="8">
+    <if_sid>61603, 61618</if_sid>
+    <field name="win.eventdata.originalFileName" type="pcre2">(?i)^(?:rustdesk|anydesk|teamviewer|screenconnect|connectwisecontrol|aammyy|ammyy|ultraviewer|ultravnc|splashtop|remotepc|netsupport|quickassist|logmein)\w*\.exe$</field>
+    <description>L3-03 (S10): remote access tool $(win.eventdata.originalFileName) on $(win.system.computer) (user $(win.eventdata.user)): $(win.eventdata.image)</description>
+    <mitre>
+      <id>T1219</id>
+    </mitre>
+  </rule>
+
+</group>
+
+<!-- ============================ Lower-confidence beacon tier (scheduled analytic JSON) ============================ -->
+<!-- S01 gap: the nightly beacon analytic (L3-01 103120) only alerts at score >= 0.90 and dst_prev <= 2, so a beacon
+     with jitter or a destination contacted by several hosts is missed for a day. This adds a near-real-time, lower
+     bar (0.80-0.89), level 5, as a Tier 2 review list. Same JSON feed and l301.type:beacon as L3-01. -->
+<group name="local,l303,hunt_analytic,">
+
+  <rule id="103350" level="5">
+    <decoded_as>json</decoded_as>
+    <field name="l301.type">^beacon$</field>
+    <field name="l301.score" type="pcre2">^0\.8\d*$</field>
+    <description>L3-03 (S01): lower-confidence beacon $(l301.src) -> $(l301.dst):$(l301.port)/$(l301.proto), score $(l301.score)</description>
+    <mitre>
+      <id>T1071.001</id>
+    </mitre>
+  </rule>
+
+</group>

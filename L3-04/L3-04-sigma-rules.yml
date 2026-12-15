@@ -1,0 +1,81 @@
+# L3-04 : DFIR at enterprise scale - Sigma versions of the durable detections of this chapter.
+# Same logic as L3-04-wazuh-rules.xml (Wazuh IDs in the description), for SIEMs other than Wazuh and for the
+# Hayabusa/Chainsaw Sigma engines run over collected EVTX (chapter section 3.7).
+# Conversion with pySigma / sigma-cli is covered in L3-02. Not converted or tested by the author.
+# ATT&CK tags: v20.1. Field names follow the SigmaHQ taxonomy (process_creation, Sysmon-backed).
+
+title: Velociraptor Binary Executed From Unusual Path
+id: a1e7c4d2-9f03-4b6a-8c21-7d5e0a2f4b10
+status: experimental
+description: |
+  velociraptor(.exe) running from a user-writable or temp folder, not C:\Program Files\Velociraptor. A hand-run
+  collector (benign, note it) or an attacker reusing the trusted name. Wazuh 103410.
+references:
+  - L3-04 section 3.4
+author: SOC handbook L3-04
+date: 2027-06-17
+tags:
+  - attack.resource-development
+  - attack.t1587.001
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  selection:
+    OriginalFileName: velociraptor
+  path:
+    Image|re: '(?i)\\(users|windows\\temp|programdata|perflogs)\\'
+  condition: selection and path
+falsepositives:
+  - An analyst running the offline collector from an evidence folder (allowlist that folder)
+level: medium
+---
+title: Velociraptor Service Stopped Or Deleted
+id: b2f8d5e3-0a14-4c7b-9d32-8e6f1b3a5c21
+status: experimental
+description: sc/net/Stop-Service against the Velociraptor service removes the host from live response. Wazuh 103411.
+references:
+  - L3-04 section 3.4
+author: SOC handbook L3-04
+date: 2027-06-17
+tags:
+  - attack.defense-evasion
+  - attack.impact
+  - attack.t1562.001
+  - attack.t1489
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  selection:
+    CommandLine|re: '(?i)(sc(\.exe)?\s+(stop|delete|config)\s+velociraptor|net(\.exe)?\s+stop\s+velociraptor|(stop|remove)-service\b.*velociraptor)'
+  condition: selection
+falsepositives:
+  - Planned maintenance or upgrade of the Velociraptor client (correlate with a change window)
+level: high
+---
+title: DeviceSync Beacon Via Curl (L3-04 scenario)
+id: c3a9e6f4-1b25-4d8c-ae43-9f7a2c4b6d32
+status: experimental
+description: |
+  curl with TLS validation disabled and the scenario user agent DeviceSync/2.1. Scenario beacon of L3-04.
+  Keep as a template: in real work replace the user agent with the one your intel gives. Wazuh 103420.
+references:
+  - L3-04 section 4
+author: SOC handbook L3-04
+date: 2027-06-17
+tags:
+  - attack.command-and-control
+  - attack.t1071.001
+  - attack.t1573
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  selection:
+    OriginalFileName: curl.exe
+    CommandLine|contains: 'DeviceSync/2.1'
+  condition: selection
+falsepositives:
+  - None in the lab. In production, a real product using that exact UA (unlikely)
+level: medium

@@ -1,0 +1,435 @@
+<!--
+  L1-07 : Endpoint alerts
+  Custom Wazuh rules for process trees, LOLBins, Office child processes, encoded PowerShell, PowerShell logging
+  (4103 / 4104 / classic 400), AMSI and common persistence (Run keys, services, scheduled tasks, WMI subscriptions).
+
+  Rule ID range used by L1-07: 101700-101799.
+  (L1-02: 101200-101299, L1-03: 101300-101399, L1-04: 101400-101499, L1-05: 101500-101599, L1-06: 101600-101699.)
+
+  Install on the Wazuh manager (10.10.10.50), root:
+    cp L1-07-wazuh-rules.xml /var/ossec/etc/rules/
+    chown wazuh:wazuh /var/ossec/etc/rules/L1-07-wazuh-rules.xml && chmod 660 /var/ossec/etc/rules/L1-07-wazuh-rules.xml
+    /var/ossec/bin/wazuh-analysisd -t && systemctl restart wazuh-manager
+  Requires on the agents (group "windows"): Sysmon, PowerShell/Operational, TaskScheduler, WMI-Activity (BASE-01),
+  Defender/Operational (L1-05) and the additions of this chapter (L1-07-wazuh-agent-windows-additions.xml:
+  classic "Windows PowerShell" and "PowerShellCore/Operational").
+
+  Built-in parents, read from the Wazuh ruleset at tag v4.14.1 (December 2026) - lab runs 4.14.11, re-check after
+  every upgrade:
+    60000  Windows eventchannel base (decoded_as windows_eventchannel)         0575-win-base_rules.xml
+    60009  child of 60000, severityValue INFORMATION (level 0)                0575
+    60103  Security AUDIT_SUCCESS (level 0)                                   0580-win-security_rules.xml
+    60228  4698 "A scheduled task was created" (level 4, child of 60103)      0580
+    61138  7045 "New Windows Service Created" (level 5, child of 61100)       0590-win-system_rules.xml
+    61603  Sysmon 1, group sysmon_event1          61618  Sysmon 1 svchost.exe (level 12)
+    61613  Sysmon 11, 61615 Sysmon 13, 61647/61648/61649 Sysmon 19/20/21     0595-win-sysmon_rules.xml
+    91801  PowerShell/Operational channel (child of 60000 and 60010)          0915-win-powershell_rules.xml
+    91802  child of 91801 with ScriptBlockId (= 4104)
+    62123  Defender 1116 (level 12, child of 62101 WARNING)                   0600-win-wdefender_rules.xml
+  Built-in rules that can SHADOW ours (same parent, evaluated first; L1-02 section 2.6). Where we know one, its ID
+  is added to <if_sid> so our rule is still evaluated as its child:
+    92057  powershell.exe spawned powershell -enc        (0800-sysmon_id_1.xml, if_group sysmon_event1)
+    92047  Office started mshta.exe                     92072 certutil -decode (level 4)   92075 certutil -urlcache .dll/.exe
+    91809  4104 FromBase64String   91837  4104 IEX     (0915)
+  Unknown shadowing (e.g. built-in Sysmon 13 rules) : test every simulation with the logtest API
+  (log_format eventchannel, L1-02 section 3.7.4). If the final rule is a built-in one, add its ID to <if_sid>.
+
+  Field names: win.eventdata.* with a lower-case first letter (L1-02). Two <field> tags with the SAME name in one
+  rule are avoided; order-independent conditions use one pcre2 with lookaheads (as in L1-05).
+  ATT&CK version for <mitre> IDs: v20.1 (TA0005 = Stealth, TA0112 = Defense Impairment, T1685 = Disable or Modify
+  Tools, which replaced T1562.001 in v19).
+  NOT TESTED on a live manager. First run in the lab is the real test (chapter section 10.4).
+-->
+
+<!-- ============================ Office child processes ============================ -->
+<group name="local,l107,windows,sysmon,office_child,">
+
+  <!-- Any Office application starting a shell, script host, LOLBin or scheduler. Legit Office children
+       (splwow64.exe for printing, the browser for links, OfficeClickToRun, msoia.exe, ai.exe) are NOT in the list. -->
+  <rule id="101700" level="12">
+    <if_sid>61603, 61618, 92047</if_sid>
+    <field name="win.eventdata.parentImage" type="pcre2">(?i)\\(winword|excel|powerpnt|outlook|msaccess|mspub|onenote|visio)\.exe$</field>
+    <field name="win.eventdata.image" type="pcre2">(?i)\\(powershell|pwsh|cmd|wscript|cscript|mshta|rundll32|regsvr32|certutil|bitsadmin|msbuild|installutil|schtasks|wmic|forfiles|curl|hh|msiexec)\.exe$</field>
+    <description>L1-07: Office application $(win.eventdata.parentImage) started $(win.eventdata.image) on $(win.system.computer) (user $(win.eventdata.user))</description>
+    <mitre>
+      <id>T1204.002</id>
+      <id>T1566.001</id>
+    </mitre>
+  </rule>
+
+  <!-- Child of 101700: the child is PowerShell with an encoded command, a hidden window or a download cradle.
+       This is the alert of the chapter scenario (ticket T-1070). -->
+  <rule id="101701" level="14">
+    <if_sid>101700</if_sid>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)(\s[-/]e(c|n|nc|nco|ncod|ncode|ncoded|ncodedc\w*)?\s+[A-Za-z0-9+/]{16,}={0,2}|\s[-/]w(in|indow|indowstyle)?\s+h(idden)?\b|frombase64string|downloadstring|downloadfile|invoke-webrequest|\biwr\b|net\.webclient)</field>
+    <description>L1-07: Office application spawned PowerShell/shell with encoded or hidden command on $(win.system.computer): $(win.eventdata.commandLine)</description>
+    <mitre>
+      <id>T1204.002</id>
+      <id>T1059.001</id>
+      <id>T1027.010</id>
+    </mitre>
+  </rule>
+
+  <!-- A process NAMED like Office that is not Office: wrong path or wrong OriginalFileName (PE header).
+       The lab simulation FakeOfficeParent triggers this on purpose. -->
+  <rule id="101702" level="12">
+    <if_sid>61603, 61618</if_sid>
+    <!-- one field tag: name ends with an Office binary AND the path does not start with the Office folder -->
+    <field name="win.eventdata.image" type="pcre2">(?i)^(?!c:\\program files( \(x86\))?\\microsoft office\\).*\\(winword|excel|powerpnt|outlook)\.exe$</field>
+    <description>L1-07: Office-named binary outside the Office folder: $(win.eventdata.image) (OriginalFileName $(win.eventdata.originalFileName)) on $(win.system.computer)</description>
+    <mitre>
+      <id>T1036.005</id>
+    </mitre>
+  </rule>
+
+</group>
+
+<!-- ============================ PowerShell command line ============================ -->
+<group name="local,l107,windows,sysmon,powershell_cmdline,">
+
+  <!-- Encoded PowerShell from any parent (Office parents are caught by 101701 first because 101700 is earlier
+       in this file). PowerShell accepts any unambiguous prefix of -EncodedCommand, plus -ec and "/" as prefix.
+       Known benign sources: some management agents, SCCM/Intune scripts, vendor installers - allowlist by
+       parentImage AFTER you have seen them in your own data, never in advance. -->
+  <rule id="101705" level="10">
+    <if_sid>61603, 61618, 92057</if_sid>
+    <field name="win.eventdata.originalFileName" type="pcre2">(?i)^(powershell|pwsh)\.(exe|dll)$</field>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)\s[-/]e(c|n|nc|nco|ncod|ncode|ncoded|ncodedc\w*)?\s+[A-Za-z0-9+/]{16,}={0,2}</field>
+    <description>L1-07: encoded PowerShell command on $(win.system.computer), parent $(win.eventdata.parentImage), user $(win.eventdata.user)</description>
+    <mitre>
+      <id>T1059.001</id>
+      <id>T1027.010</id>
+    </mitre>
+  </rule>
+
+  <!-- Download cradle on the command line: a download method AND an execution method in the same line. -->
+  <rule id="101706" level="12">
+    <if_sid>61603, 61618</if_sid>
+    <field name="win.eventdata.originalFileName" type="pcre2">(?i)^(powershell|pwsh)\.(exe|dll)$</field>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)^(?=.*(downloadstring|downloaddata|downloadfile|invoke-webrequest|\biwr\b|invoke-restmethod|\birm\b|net\.webclient|start-bitstransfer))(?=.*(\biex\b|invoke-expression|\|\s*iex|\.invoke\())</field>
+    <description>L1-07: PowerShell download-and-execute cradle on $(win.system.computer): $(win.eventdata.commandLine)</description>
+    <mitre>
+      <id>T1059.001</id>
+      <id>T1105</id>
+    </mitre>
+  </rule>
+
+</group>
+
+<!-- ============================ LOLBins ============================ -->
+<group name="local,l107,windows,sysmon,lolbin,">
+
+  <!-- rundll32 running script protocols, ShellExec_RunDLL, or a DLL from a user-writable folder. -->
+  <rule id="101710" level="10">
+    <if_sid>61603, 61618</if_sid>
+    <field name="win.eventdata.originalFileName" type="pcre2">(?i)^rundll32\.exe$</field>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)(javascript:|vbscript:|mshtml|runhtmlapplication|shellexec_rundll|\\(users|programdata|windows\\temp|perflogs)\\[^,]+,)</field>
+    <description>L1-07: suspicious rundll32 use on $(win.system.computer): $(win.eventdata.commandLine) (parent $(win.eventdata.parentImage))</description>
+    <mitre>
+      <id>T1218.011</id>
+    </mitre>
+  </rule>
+
+  <!-- regsvr32 with a scriptlet (/i:) and scrobj.dll, or with a URL ("Squiblydoo"). No built-in rule in 4.14.1. -->
+  <rule id="101711" level="12">
+    <if_sid>61603, 61618</if_sid>
+    <field name="win.eventdata.originalFileName" type="pcre2">(?i)^regsvr32\.exe$</field>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)([-/]i:|scrobj\.dll|https?://|\.sct\b)</field>
+    <description>L1-07: regsvr32 scriptlet/remote execution on $(win.system.computer): $(win.eventdata.commandLine)</description>
+    <mitre>
+      <id>T1218.010</id>
+    </mitre>
+  </rule>
+
+  <!-- mshta with inline script or a remote HTA. 92047/92048 already cover Office -> mshta. -->
+  <rule id="101712" level="12">
+    <if_sid>61603, 61618, 92047</if_sid>
+    <field name="win.eventdata.originalFileName" type="pcre2">(?i)^mshta\.exe$</field>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)(vbscript:|javascript:|https?://|\\(users|programdata|windows\\temp)\\.+\.hta)</field>
+    <description>L1-07: mshta executing inline script or remote/user-folder HTA on $(win.system.computer): $(win.eventdata.commandLine)</description>
+    <mitre>
+      <id>T1218.005</id>
+    </mitre>
+  </rule>
+
+  <!-- certutil used as a downloader. Built-in 92075 covers only .dll/.exe outputs. -->
+  <rule id="101713" level="10">
+    <if_sid>61603, 61618, 92075</if_sid>
+    <field name="win.eventdata.originalFileName" type="pcre2">(?i)^certutil\.exe$</field>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)[-/](urlcache|verifyctl)\b.*https?://</field>
+    <description>L1-07: certutil download on $(win.system.computer): $(win.eventdata.commandLine) (user $(win.eventdata.user))</description>
+    <mitre>
+      <id>T1105</id>
+    </mitre>
+  </rule>
+
+  <!-- certutil decoding. Built-in 92072 (level 4) matches the same event first in many cases, hence its ID in if_sid.
+       Admins use certutil -decode rarely; PKI teams use -encode/-dump daily. -->
+  <rule id="101714" level="8">
+    <if_sid>61603, 61618, 92072</if_sid>
+    <field name="win.eventdata.originalFileName" type="pcre2">(?i)^certutil\.exe$</field>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)[-/]decode(hex)?\b</field>
+    <description>L1-07: certutil decode on $(win.system.computer): $(win.eventdata.commandLine)</description>
+    <mitre>
+      <id>T1140</id>
+    </mitre>
+  </rule>
+
+  <!-- A shell or script host whose parent is one of the proxy LOLBins: the "what did it run" step. -->
+  <rule id="101715" level="12">
+    <if_sid>61603, 61618</if_sid>
+    <field name="win.eventdata.parentImage" type="pcre2">(?i)\\(rundll32|regsvr32|mshta)\.exe$</field>
+    <field name="win.eventdata.image" type="pcre2">(?i)\\(cmd|powershell|pwsh|wscript|cscript|certutil|bitsadmin|schtasks)\.exe$</field>
+    <description>L1-07: $(win.eventdata.parentImage) started $(win.eventdata.image) on $(win.system.computer): $(win.eventdata.commandLine)</description>
+    <mitre>
+      <id>T1218</id>
+    </mitre>
+  </rule>
+
+</group>
+
+<!-- ============================ Persistence ============================ -->
+<group name="local,l107,windows,persistence,">
+
+  <!-- Sysmon 13: Run/RunOnce value whose data points to an interpreter, LOLBin or user-writable folder. -->
+  <rule id="101720" level="12">
+    <if_sid>61615</if_sid>
+    <field name="win.eventdata.targetObject" type="pcre2">(?i)\\software\\(wow6432node\\)?microsoft\\windows\\currentversion\\(run|runonce|runonceex|policies\\explorer\\run)\\</field>
+    <field name="win.eventdata.details" type="pcre2">(?i)(powershell|pwsh|cmd(\.exe)?\s|mshta|rundll32|regsvr32|wscript|cscript|certutil|\\appdata\\|\\temp\\|\\users\\public\\|\\programdata\\|-enc)</field>
+    <description>L1-07: Run key persistence with suspicious data on $(win.system.computer): $(win.eventdata.targetObject) = $(win.eventdata.details) (by $(win.eventdata.image))</description>
+    <mitre>
+      <id>T1547.001</id>
+    </mitre>
+  </rule>
+
+  <!-- Sysmon 13: any other Run/RunOnce change. Installers (OneDrive, Teams, drivers) do this daily: level 5, for
+       context and hunting, not for the queue. Comes AFTER 101720 so the specific rule wins. -->
+  <rule id="101721" level="5">
+    <if_sid>61615</if_sid>
+    <field name="win.eventdata.targetObject" type="pcre2">(?i)\\software\\(wow6432node\\)?microsoft\\windows\\currentversion\\(run|runonce)\\</field>
+    <description>L1-07: Run key value set on $(win.system.computer): $(win.eventdata.targetObject) by $(win.eventdata.image)</description>
+    <mitre>
+      <id>T1547.001</id>
+    </mitre>
+  </rule>
+
+  <!-- Sysmon 13: service ImagePath that runs a shell/interpreter or a binary from a user-writable folder. -->
+  <rule id="101722" level="12">
+    <if_sid>61615</if_sid>
+    <field name="win.eventdata.targetObject" type="pcre2">(?i)\\system\\currentcontrolset\\services\\[^\\]+\\imagepath$</field>
+    <field name="win.eventdata.details" type="pcre2">(?i)(cmd(\.exe)?\s+/|%comspec%|powershell|pwsh|mshta|rundll32|regsvr32|\\users\\|\\programdata\\|\\temp\\|\\appdata\\)</field>
+    <description>L1-07: service ImagePath points to a shell or user folder on $(win.system.computer): $(win.eventdata.targetObject) = $(win.eventdata.details)</description>
+    <mitre>
+      <id>T1543.003</id>
+    </mitre>
+  </rule>
+
+  <!-- System 7045 (built-in 61138, level 5) with a suspicious ImagePath. Field name imagePath per the
+       lower-case-first rule; confirm with logtest. -->
+  <rule id="101723" level="12">
+    <if_sid>61138</if_sid>
+    <field name="win.eventdata.imagePath" type="pcre2">(?i)(cmd(\.exe)?\s+/|%comspec%|powershell|pwsh|mshta|rundll32|regsvr32|\\users\\|\\programdata\\|\\temp\\|\\appdata\\)</field>
+    <description>L1-07: new service $(win.eventdata.serviceName) with suspicious ImagePath on $(win.system.computer): $(win.eventdata.imagePath)</description>
+    <mitre>
+      <id>T1543.003</id>
+    </mitre>
+  </rule>
+
+  <!-- Security 4698 (built-in 60228, level 4): task whose action is hidden/encoded PowerShell, a shell, a LOLBin
+       or a user-writable path. TaskContent is the full task XML. -->
+  <rule id="101725" level="12">
+    <if_sid>60228</if_sid>
+    <!-- No match on the <Command> tag itself: whether TaskContent arrives XML-escaped (&lt;Command&gt;) or not after
+         decoding is not verified (chapter 10.4), so the regex looks at the whole content. -->
+    <field name="win.eventdata.taskContent" type="pcre2">(?i)(powershell|pwsh|cmd\.exe|mshta|rundll32|regsvr32|wscript|cscript|certutil|\\appdata\\|\\users\\public\\|\\temp\\)</field>
+    <description>L1-07: scheduled task $(win.eventdata.taskName) created by $(win.eventdata.subjectUserName) on $(win.system.computer) runs an interpreter or user-folder binary</description>
+    <mitre>
+      <id>T1053.005</id>
+    </mitre>
+  </rule>
+
+  <!-- Same, but the arguments carry encoded/hidden PowerShell: the exact shape of the T-1070 persistence. -->
+  <rule id="101726" level="13">
+    <if_sid>101725</if_sid>
+    <field name="win.eventdata.taskContent" type="pcre2">(?i)([\s;>]-e(c|n|nc|nco|ncod|ncode|ncoded|ncodedc\w*)?\s+[A-Za-z0-9+/]{16,}|-w(in|indow|indowstyle)?\s+h(idden)?\b)</field>
+    <description>L1-07: scheduled task $(win.eventdata.taskName) runs hidden/encoded PowerShell on $(win.system.computer) (created by $(win.eventdata.subjectUserName))</description>
+    <mitre>
+      <id>T1053.005</id>
+      <id>T1027.010</id>
+    </mitre>
+  </rule>
+
+  <!-- Security 4697 (service installed) - no built-in rule in 4.14.1, so we hang off 60103 + event ID. -->
+  <rule id="101724" level="8">
+    <if_sid>60103</if_sid>
+    <field name="win.system.eventID">^4697$</field>
+    <description>L1-07: service $(win.eventdata.serviceName) installed on $(win.system.computer) by $(win.eventdata.subjectUserName): $(win.eventdata.serviceFileName)</description>
+    <mitre>
+      <id>T1543.003</id>
+    </mitre>
+  </rule>
+
+  <!-- Sysmon 11: a task file written under C:\Windows\System32\Tasks by something other than the Schedule
+       service path we expect. Level 3: context for the 4698 alert, and proof when 4698 auditing is off. -->
+  <rule id="101727" level="3">
+    <if_sid>61613</if_sid>
+    <field name="win.eventdata.targetFilename" type="pcre2">(?i)^c:\\windows\\system32\\tasks\\</field>
+    <description>L1-07: task file written on $(win.system.computer): $(win.eventdata.targetFilename) by $(win.eventdata.image)</description>
+    <mitre>
+      <id>T1053.005</id>
+    </mitre>
+  </rule>
+
+  <!-- Sysmon 20: permanent WMI consumer created. Rare in a small network; any hit is worth a look. -->
+  <rule id="101728" level="12">
+    <if_sid>61648</if_sid>
+    <description>L1-07: WMI event consumer $(win.eventdata.name) created on $(win.system.computer) (type $(win.eventdata.type)): $(win.eventdata.destination)</description>
+    <mitre>
+      <id>T1546.003</id>
+    </mitre>
+  </rule>
+
+  <!-- Sysmon 21: filter-to-consumer binding. Without the binding nothing runs, so this is the "armed" moment. -->
+  <rule id="101729" level="12">
+    <if_sid>61649</if_sid>
+    <description>L1-07: WMI filter-to-consumer binding on $(win.system.computer): $(win.eventdata.consumer) &lt;- $(win.eventdata.filter)</description>
+    <mitre>
+      <id>T1546.003</id>
+    </mitre>
+  </rule>
+
+</group>
+
+<!-- ============================ PowerShell logging ============================ -->
+<group name="local,l107,windows,powershell,">
+
+  <!-- 4104: download AND execute in the same script block (decoded text, not the base64). 91837 (IEX, level 4)
+       and 91809 (FromBase64String) may match first, hence their IDs in if_sid. -->
+  <rule id="101730" level="12">
+    <if_sid>91802, 91837, 91809</if_sid>
+    <field name="win.eventdata.scriptBlockText" type="pcre2">(?i)^(?=[\s\S]*(downloadstring|downloaddata|downloadfile|invoke-webrequest|\biwr\b|invoke-restmethod|net\.webclient|start-bitstransfer))(?=[\s\S]*(\biex\b|invoke-expression|\.invoke\(|\|\s*iex))</field>
+    <description>L1-07: PowerShell script block downloads and executes code on $(win.system.computer) (ScriptBlockId $(win.eventdata.scriptBlockId))</description>
+    <mitre>
+      <id>T1059.001</id>
+      <id>T1105</id>
+    </mitre>
+  </rule>
+
+  <!-- 4104: AMSI tampering strings. Catches the plain and the simplest split forms ('Am'+'si'). Real tampering is
+       usually obfuscated further, so absence of this alert proves nothing (chapter section 2.6). -->
+  <rule id="101731" level="13">
+    <if_sid>91802, 91837, 91809</if_sid>
+    <field name="win.eventdata.scriptBlockText" type="pcre2">(?i)(amsi(initfailed|utils|context|scanbuffer|session)|amsi\.dll|'a?m'?\s*\+\s*'?si|\[ref\]\.assembly\.gettype)</field>
+    <description>L1-07: AMSI tampering indicators in a PowerShell script block on $(win.system.computer) (ScriptBlockId $(win.eventdata.scriptBlockId))</description>
+    <mitre>
+      <id>T1685</id>
+    </mitre>
+  </rule>
+
+  <!-- 4104 at Warning level: PowerShell itself flagged the block as suspicious (built-in keyword list).
+       Low level: it is a hint, and it also fires on admin scripts. -->
+  <rule id="101732" level="6">
+    <if_sid>91802</if_sid>
+    <field name="win.system.severityValue">^WARNING$</field>
+    <description>L1-07: PowerShell flagged its own script block as suspicious (4104 Warning) on $(win.system.computer)</description>
+    <mitre>
+      <id>T1059.001</id>
+    </mitre>
+  </rule>
+
+  <!-- 4103 module logging: cmdlets that create persistence or weaken Defender, whatever the script looked like. -->
+  <rule id="101733" level="10">
+    <if_sid>91801</if_sid>
+    <field name="win.system.eventID">^4103$</field>
+    <field name="win.eventdata.payload" type="pcre2">(?i)CommandInvocation\((Register-ScheduledTask|New-ScheduledTaskAction|Set-MpPreference|Add-MpPreference|New-Service|Set-WmiInstance|Register-WmiEvent|New-CimInstance)\)</field>
+    <description>L1-07: PowerShell module log: persistence/defence cmdlet invoked on $(win.system.computer): $(win.eventdata.payload)</description>
+    <mitre>
+      <id>T1059.001</id>
+    </mitre>
+  </rule>
+
+  <!-- Classic "Windows PowerShell" log, event 400: an engine 2.0 start (downgrade; no AMSI, no script block
+       logging in v2). Windows 11 24H2 has no PowerShell 2.0 since August 2025; Windows Server 2022 (DC01) can still
+       have the optional feature. Unnamed <Data> fields in this channel: we match the rendered message. -->
+  <rule id="101734" level="12">
+    <if_sid>60009</if_sid>
+    <field name="win.system.channel">^Windows PowerShell$</field>
+    <field name="win.system.eventID">^400$</field>
+    <field name="win.system.message" type="pcre2">(?i)EngineVersion=2\.</field>
+    <description>L1-07: PowerShell 2.0 engine started on $(win.system.computer) (downgrade, no AMSI and no script block logging)</description>
+    <mitre>
+      <id>T1685</id>
+      <id>T1059.001</id>
+    </mitre>
+  </rule>
+
+  <!-- PowerShell 7 (pwsh) logs to a DIFFERENT channel that 91801 does not cover. Base rule, level 0. -->
+  <rule id="101735" level="0">
+    <if_sid>60000</if_sid>
+    <field name="win.system.channel">^PowerShellCore/Operational$</field>
+    <field name="win.system.eventID">^4104$</field>
+    <description>L1-07: PowerShell 7 script block (PowerShellCore/Operational)</description>
+  </rule>
+
+  <rule id="101736" level="12">
+    <if_sid>101735</if_sid>
+    <field name="win.eventdata.scriptBlockText" type="pcre2">(?i)(^(?=[\s\S]*(downloadstring|downloadfile|invoke-webrequest|\biwr\b|invoke-restmethod|net\.webclient))(?=[\s\S]*(\biex\b|invoke-expression|\.invoke\())|amsi(initfailed|utils|scanbuffer))</field>
+    <description>L1-07: PowerShell 7 script block with download-execute or AMSI tampering on $(win.system.computer)</description>
+    <mitre>
+      <id>T1059.001</id>
+    </mitre>
+  </rule>
+
+</group>
+
+<!-- ============================ Defender / AMSI ============================ -->
+<group name="local,l107,windows,defender,amsi,">
+
+  <!-- Defender 1116 (built-in 62123, level 12) whose detection source is AMSI: content was caught in memory, after
+       de-obfuscation, inside a script host. The process named in the event RAN: something on the host executed
+       a script. Do not close as "blocked" without the 4104 and process tree (chapter section 6). -->
+  <rule id="101740" level="13">
+    <if_sid>62123</if_sid>
+    <field name="win.system.message" type="pcre2">(?i)Detection Source:\s*AMSI</field>
+    <description>L1-07: Defender AMSI detection on $(win.system.computer) - a script host ran malicious content (check 4104 and the process tree)</description>
+    <mitre>
+      <id>T1059</id>
+    </mitre>
+  </rule>
+
+  <!-- Defender official AMSI test sample: lab health signal, not an incident. Level 3 and its own group so the
+       queue can hide it: not rule.groups:l107_test -->
+  <rule id="101741" level="3">
+    <if_sid>101740</if_sid>
+    <field name="win.system.message" type="pcre2">(?i)MpTest</field>
+    <description>L1-07: AMSI test sample detected on $(win.system.computer) (lab test, Virus:Win32/MpTest!amsi)</description>
+    <group>l107_test,</group>
+  </rule>
+
+  <!-- Addition (chapter section 10.2): AMSI provider registration changed or removed. Sysmon 12 (key create/delete,
+       61614) and 13 (value set, 61615). Needs admin on the host. Software updates of the AV itself also touch this key,
+       so read the Image: MsMpEng.exe / the Defender platform updater is expected, anything else is not.
+       Whether sysmon-modular logs this key is NOT verified - check with  Sysmon64.exe -c | Select-String AMSI  -->
+  <rule id="101743" level="12">
+    <if_sid>61614, 61615</if_sid>
+    <field name="win.eventdata.targetObject" type="pcre2">(?i)\\software\\microsoft\\amsi\\providers\\</field>
+    <field name="win.eventdata.image" type="pcre2" negate="yes">(?i)\\(MsMpEng|MpSigStub|MpCmdRun|NisSrv)\.exe$</field>
+    <description>L1-07: AMSI provider registry changed on $(win.system.computer) by $(win.eventdata.image): $(win.eventdata.targetObject)</description>
+    <mitre>
+      <id>T1685</id>
+    </mitre>
+  </rule>
+
+  <!-- ASR 1121 (block) / 1122 (audit). The 4.14.1 Defender rules have NO rule for these IDs: the events are indexed
+       only if something raises them above level 0. Parents 62100/62101/62102 = Information/Warning/Error. Which
+       level Defender writes for 1121/1122 is not verified, hence all three. -->
+  <rule id="101742" level="10">
+    <if_sid>62100, 62101, 62102</if_sid>
+    <field name="win.system.eventID">^112[12]$</field>
+    <description>L1-07: Defender ASR rule event $(win.system.eventID) on $(win.system.computer) (1121 = blocked, 1122 = audited)</description>
+    <mitre>
+      <id>T1204.002</id>
+    </mitre>
+  </rule>
+
+</group>

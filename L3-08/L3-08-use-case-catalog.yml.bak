@@ -1,0 +1,428 @@
+# L3-08 : SOC engineering and architecture
+# Use-case catalog for the 500-person design, built on the rules of the earlier chapters (chapter section 3.7).
+# Read by L3-08-use-case-coverage.py.
+#
+# One entry = one use case = one question the SOC has decided to answer continuously.
+# A use case is more than a rule: it names the threat, the data, the detection, the runbook, the owner,
+# the known blind spots and the last successful test. Field shape is inspired by the Palantir ADS
+# framework (L3-02) and by the layered idea of MaGMa (business driver -> attack -> use case).
+#
+# States (life cycle, chapter section 2.5):
+#   idea -> planned -> dev -> test -> production <-> tuning -> retired
+#   "live" = production or tuning. Only a live use case counts as coverage.
+# ATT&CK IDs and tactic names follow v20.1 as used in this handbook:
+#   stealth = TA0005, defense-impairment = TA0112 (the old Defense Evasion was split in v19).
+# Dates are UTC. Lab and design values; alert volumes are estimates until measured.
+# This file holds no client data. A real catalog names real systems and gaps: treat it as confidential.
+
+catalog:
+  name: CO500 use-case catalog
+  attack_version: "20.1"
+  updated: 2027-05-10
+  # sources that are onboarded AND proven with a canary (L1-03 method) on the "updated" date
+  onboarded_sources:
+    - siem-internal
+    - win-dc
+    - win-server
+    - win-workstation
+    - edge-firewall
+    - vpn-gateway
+    - edr-av
+    - branch-router
+
+use_cases:
+  - id: UC-001
+    name: Successful logon after repeated failures
+    scenario: credential-theft
+    priority: 1
+    phase: "0-30"
+    state: production
+    attack: [T1110.001, T1078.002]
+    tactics: [credential-access, initial-access]
+    sources: [win-dc, win-server, win-workstation]
+    detection: {platform: wazuh, file: L1-02/L1-02-wazuh-rules.xml, rules: [101210]}
+    runbook: RB-001
+    severity: high
+    expected_per_week: 3
+    false_positives: user back from leave; service account with a stale password
+    blind_spots: slow spraying below the threshold of 60204; failures on one host and success on another
+    validation: {method: "manual: 10 wrong passwords then the right one, WS02 -> DC01", last_tested: 2027-05-06, result: pass}
+    owner: detection-engineer
+
+  - id: UC-002
+    name: Credential dumping tool on a Windows host
+    scenario: credential-theft
+    priority: 1
+    phase: "0-30"
+    state: production
+    attack: [T1003.001]
+    tactics: [credential-access]
+    sources: [win-server, win-workstation]
+    detection: {platform: wazuh, file: L1-02/L1-02-wazuh-rules.xml, rules: [101220, 101221]}
+    runbook: RB-002
+    severity: critical
+    expected_per_week: 0
+    false_positives: authorized test in the lab window (marker rule 103810)
+    blind_spots: renamed tool with stripped OriginalFileName; dumping without the known module strings; no Sysmon on the host
+    validation: {method: "Atomic Red Team T1003.001 on WS02 (tool added in L3-03)", last_tested: 2027-05-06, result: pass}
+    owner: detection-engineer
+
+  - id: UC-003
+    name: Phishing container detonation chain
+    scenario: bec-phishing
+    priority: 1
+    phase: "0-30"
+    state: production
+    attack: [T1566.001, T1204.002, T1553.005]
+    tactics: [initial-access, execution, defense-impairment]
+    sources: [win-workstation]
+    detection: {platform: wazuh, file: L1-04/L1-04-wazuh-rules.xml, rules: [101410, 101411, 101412, 101415]}
+    runbook: RB-003
+    severity: critical
+    expected_per_week: 1
+    false_positives: IT staff mounting a vendor ISO and running setup from it
+    blind_spots: VHDMP channel not collected on a host; archive formats that do not mount (zip, 7z)
+    validation: {method: "replay of the L1-04 case T-1040 in the detonation segment", last_tested: 2027-04-28, result: pass}
+    owner: detection-engineer
+
+  - id: UC-004
+    name: DNS query for a known phishing or high-confidence feed domain
+    scenario: bec-phishing
+    priority: 2
+    phase: "0-30"
+    state: production
+    attack: [T1566.002, T1071.001]
+    tactics: [initial-access, command-and-control]
+    sources: [win-workstation]
+    detection: {platform: wazuh, file: L1-04/L1-04-wazuh-rules.xml + L1-06/L1-06-wazuh-rules.xml, rules: [101420, 101611]}
+    runbook: RB-004
+    severity: high
+    expected_per_week: 2
+    false_positives: analyst resolving the domain during triage; stale feed entry
+    blind_spots: DNS over HTTPS in the browser; hosts without Sysmon event 22; feed age
+    validation: {method: "Resolve-DnsName for a lab feed domain on WS01", last_tested: 2027-04-28, result: pass}
+    owner: cti-analyst
+
+  - id: UC-005
+    name: LAN host reached a high-confidence feed IP
+    scenario: ransomware
+    priority: 2
+    phase: "0-30"
+    state: production
+    attack: [T1071.001]
+    tactics: [command-and-control]
+    sources: [edge-firewall, win-workstation]
+    detection: {platform: wazuh, file: L1-06/L1-06-wazuh-rules.xml, rules: [101601, 101610]}
+    runbook: RB-005
+    severity: high
+    expected_per_week: 1
+    false_positives: shared hosting IP in the feed; CDN address
+    blind_spots: traffic through the proxy shows the proxy as source; feed lag
+    validation: {method: "curl to a lab feed IP from WS01", last_tested: 2027-01-20, result: pass}
+    owner: cti-analyst
+
+  - id: UC-006
+    name: Hidden PowerShell script started by a scheduled task
+    scenario: ransomware
+    priority: 1
+    phase: "0-30"
+    state: production
+    attack: [T1053.005, T1059.001]
+    tactics: [persistence, execution]
+    sources: [win-server, win-workstation]
+    detection: {platform: wazuh, file: L1-05/L1-05-wazuh-rules.xml, rules: [101501]}
+    runbook: null
+    severity: high
+    expected_per_week: 1
+    false_positives: software deployment scripts under ProgramData
+    blind_spots: task that starts a binary instead of PowerShell; script outside ProgramData
+    validation: {method: "Atomic Red Team T1053.005 on WS01", last_tested: 2027-05-06, result: pass}
+    owner: detection-engineer
+
+  - id: UC-007
+    name: PowerShell beaconing to one destination
+    scenario: ransomware
+    priority: 2
+    phase: "0-30"
+    state: tuning
+    attack: [T1071.001]
+    tactics: [command-and-control]
+    sources: [win-workstation]
+    detection: {platform: wazuh, file: BASE-05/BASE-05-wazuh-rules.xml, rules: [100520]}
+    runbook: RB-007
+    severity: medium
+    expected_per_week: 25
+    false_positives: monitoring and inventory scripts that poll an internal API
+    blind_spots: beacon from a non-PowerShell process; long sleep with jitter below 15 hits in 30 minutes
+    validation: {method: "BASE-05-Start-LabBeacon.ps1 on WS02", last_tested: 2027-04-28, result: pass}
+    owner: detection-engineer
+
+  - id: UC-008
+    name: Internal port scan seen by router or firewall
+    scenario: ransomware
+    priority: 2
+    phase: "0-30"
+    state: production
+    attack: [T1046]
+    tactics: [discovery]
+    sources: [branch-router, edge-firewall]
+    detection: {platform: wazuh, file: L1-02/L1-02-wazuh-rules.xml, rules: [101202, 101231]}
+    runbook: RB-008
+    severity: medium
+    expected_per_week: 2
+    false_positives: vulnerability scanner (L2-09); network discovery of a monitoring tool
+    blind_spots: scan inside one VLAN never crosses the router; slow scan under 15 ports per minute
+    validation: {method: "nmap -p 1-100 from the attacker segment to 10.10.10.21", last_tested: 2027-05-06, result: pass}
+    owner: detection-engineer
+
+  - id: UC-009
+    name: Contained account used again
+    scenario: credential-theft
+    priority: 1
+    phase: "0-30"
+    state: production
+    attack: [T1078.002, T1098]
+    tactics: [persistence, initial-access]
+    sources: [win-dc, win-server, win-workstation]
+    detection: {platform: wazuh, file: L2-01/L2-01-wazuh-rules.xml, rules: [102100, 102101, 102102, 102103]}
+    runbook: RB-009
+    severity: critical
+    expected_per_week: 0
+    false_positives: help desk re-enabling the account before the incident lead released it
+    blind_spots: the containment list is updated by hand; Kerberos tickets issued before containment
+    validation: {method: "L2-01 playbook drill with a test account", last_tested: 2027-05-06, result: pass}
+    owner: incident-lead
+
+  - id: UC-010
+    name: Network device admin logon after brute force or from an untrusted segment
+    scenario: credential-theft
+    priority: 2
+    phase: "0-30"
+    state: production
+    attack: [T1110.001, T1078]
+    tactics: [credential-access, initial-access]
+    sources: [branch-router]
+    detection: {platform: wazuh, file: L1-02/L1-02-wazuh-rules.xml, rules: [101206, 101208, 101209]}
+    runbook: RB-010
+    severity: high
+    expected_per_week: 0
+    false_positives: admin mistyping the password from a new jump host
+    blind_spots: logon through the API or a management tool that logs with another topic
+    validation: {method: "5 failed ssh logons then success from the attacker segment", last_tested: 2027-04-28, result: pass}
+    owner: detection-engineer
+
+  - id: UC-011
+    name: Crown-jewel agent disconnected or stopped, or a source went silent
+    scenario: soc-health
+    priority: 1
+    phase: "0-30"
+    state: production
+    attack: [T1685]
+    tactics: [defense-impairment]
+    sources: [siem-internal]
+    detection: {platform: wazuh, file: L3-08/L3-08-wazuh-rules.xml + L1-02/L1-02-source-silence-check.py, rules: [103800, 103801]}
+    runbook: RB-011
+    severity: high
+    expected_per_week: 2
+    false_positives: planned reboot; patch window; network maintenance
+    blind_spots: agent alive but a channel removed from agent.conf (canary of L1-03 covers this); attacker filtering events instead of stopping the agent
+    validation: {method: "Stop-Service WazuhSvc on DC01 for 15 minutes in the lab", last_tested: 2027-05-10, result: pass}
+    owner: soc-engineer
+
+  - id: UC-012
+    name: Agent event queue full or flooded (data loss window)
+    scenario: soc-health
+    priority: 1
+    phase: "0-30"
+    state: production
+    attack: []
+    tactics: []
+    sources: [siem-internal]
+    detection: {platform: wazuh, file: L3-08/L3-08-wazuh-rules.xml, rules: [103802, 103803]}
+    runbook: RB-012
+    severity: high
+    expected_per_week: 1
+    false_positives: first start of an agent on a host with a large event log backlog
+    blind_spots: drops on the manager side (analysisd queue) are not agent events; see wazuh-analysisd.state
+    validation: {method: "event burst script on WS02 with a low agent buffer in the lab", last_tested: 2027-05-10, result: pass}
+    owner: soc-engineer
+
+  - id: UC-013
+    name: Shadow copy deletion or recovery inhibition
+    scenario: ransomware
+    priority: 1
+    phase: "31-60"
+    state: test
+    attack: [T1490]
+    tactics: [impact]
+    sources: [win-server, win-workstation]
+    detection: {platform: wazuh, file: null, rules: []}
+    runbook: null
+    severity: critical
+    expected_per_week: 0
+    false_positives: backup software that manages shadow copies; admin cleaning disk space
+    blind_spots: deletion through WMI or the COM API without vssadmin, wbadmin or bcdedit on the command line
+    validation: {method: "Atomic Red Team T1490 on a disposable VM snapshot", last_tested: null, result: null}
+    owner: detection-engineer
+
+  - id: UC-014
+    name: Kerberoasting pattern on the domain controllers
+    scenario: credential-theft
+    priority: 1
+    phase: "31-60"
+    state: dev
+    attack: [T1558.003]
+    tactics: [credential-access]
+    sources: [win-dc]
+    detection: {platform: wazuh, file: null, rules: []}
+    runbook: null
+    severity: high
+    expected_per_week: 1
+    false_positives: legacy applications that still request RC4 tickets
+    blind_spots: attacker requesting AES tickets; low and slow requests (see L2-06 for the event limits)
+    validation: {method: "Atomic Red Team T1558.003 from WS02", last_tested: null, result: null}
+    owner: detection-engineer
+
+  - id: UC-015
+    name: Directory replication request from a host that is not a domain controller
+    scenario: credential-theft
+    priority: 1
+    phase: "31-60"
+    state: dev
+    attack: [T1003.006]
+    tactics: [credential-access]
+    sources: [win-dc]
+    detection: {platform: wazuh, file: null, rules: []}
+    runbook: null
+    severity: critical
+    expected_per_week: 0
+    false_positives: Entra Connect or another sync account with replication rights
+    blind_spots: needs Directory Service Access auditing and the SACL on the domain object (BASE-03, L2-06)
+    validation: {method: "lab DCSync simulation from L2-06", last_tested: null, result: null}
+    owner: detection-engineer
+
+  - id: UC-016
+    name: Member added to a privileged group
+    scenario: credential-theft
+    priority: 1
+    phase: "31-60"
+    state: test
+    attack: [T1098]
+    tactics: [persistence, privilege-escalation]
+    sources: [win-dc]
+    detection: {platform: wazuh, file: null, rules: []}
+    runbook: null
+    severity: high
+    expected_per_week: 1
+    false_positives: approved change by the AD team (needs a change ticket reference in the runbook)
+    blind_spots: nested group membership; rights granted through ACL instead of a group
+    validation: {method: "Add-ADGroupMember with a test user on DC01", last_tested: null, result: null}
+    owner: detection-engineer
+
+  - id: UC-017
+    name: Mailbox rule that forwards or hides mail
+    scenario: bec-phishing
+    priority: 1
+    phase: "61-90"
+    state: planned
+    attack: [T1114.003]
+    tactics: [collection]
+    sources: [exchange]
+    detection: {platform: wazuh, file: null, rules: []}
+    runbook: null
+    severity: high
+    expected_per_week: 2
+    false_positives: users forwarding to a private mailbox against policy (still worth a ticket)
+    blind_spots: rules created by the Outlook client are not in the admin audit log in every Exchange version
+    validation: {method: "New-InboxRule on a test mailbox on EX01 (host added in L1-04)", last_tested: null, result: null}
+    owner: detection-engineer
+
+  - id: UC-018
+    name: VPN logon from an unusual country or impossible travel
+    scenario: credential-theft
+    priority: 2
+    phase: "61-90"
+    state: planned
+    attack: [T1133, T1078]
+    tactics: [initial-access]
+    sources: [vpn-gateway]
+    detection: {platform: wazuh, file: null, rules: []}
+    runbook: null
+    severity: medium
+    expected_per_week: 3
+    false_positives: travelling staff; mobile carrier address pools; commercial VPN on the home network
+    blind_spots: attacker using an address in the same country; GeoIP data quality
+    validation: {method: "replay of a syslog line with a foreign source address through logtest", last_tested: null, result: null}
+    owner: detection-engineer
+
+  - id: UC-019
+    name: Mass file rename or rewrite on a file server
+    scenario: ransomware
+    priority: 1
+    phase: "Q2"
+    state: idea
+    attack: [T1486]
+    tactics: [impact]
+    sources: [win-server]
+    detection: {platform: wazuh, file: null, rules: []}
+    runbook: null
+    severity: critical
+    expected_per_week: 0
+    false_positives: bulk migration; archive jobs
+    blind_spots: detection fires after the damage started; object access auditing volume on a busy share
+    validation: {method: "to be designed in L3-03 with a harmless rename script", last_tested: null, result: null}
+    owner: detection-engineer
+
+  - id: UC-020
+    name: Windows audit log cleared
+    scenario: ransomware
+    priority: 2
+    phase: "31-60"
+    state: planned
+    attack: [T1070.001]
+    tactics: [stealth]
+    sources: [win-dc, win-server, win-workstation]
+    detection: {platform: wazuh, file: null, rules: []}
+    runbook: null
+    severity: high
+    expected_per_week: 0
+    false_positives: reimaging and build scripts
+    blind_spots: selective deletion or service tampering does not write 1102
+    validation: {method: "wevtutil cl Security on a disposable VM", last_tested: null, result: null}
+    owner: detection-engineer
+
+  - id: UC-021
+    name: Backup job deleted or retention shortened
+    scenario: ransomware
+    priority: 1
+    phase: "Q2"
+    state: idea
+    attack: [T1490]
+    tactics: [impact]
+    sources: [hypervisor-backup]
+    detection: {platform: wazuh, file: null, rules: []}
+    runbook: null
+    severity: critical
+    expected_per_week: 0
+    false_positives: planned change of the backup policy
+    blind_spots: depends on the audit log of the backup product; console access with a shared account
+    validation: {method: "to be designed with the backup administrator", last_tested: null, result: null}
+    owner: soc-engineer
+
+  - id: UC-022
+    name: Single failed logon
+    scenario: credential-theft
+    priority: 3
+    phase: "0-30"
+    state: retired
+    attack: [T1110]
+    tactics: [credential-access]
+    sources: [win-workstation]
+    detection: {platform: wazuh, file: null, rules: []}
+    runbook: null
+    severity: low
+    expected_per_week: 4000
+    false_positives: almost every hit
+    blind_spots: none worth listing
+    validation: {method: "retired 2027-04-14: no decision ever followed from a single failure; replaced by UC-001", last_tested: null, result: null}
+    owner: detection-engineer

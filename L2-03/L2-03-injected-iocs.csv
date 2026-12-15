@@ -1,0 +1,10 @@
+type,value,context,attack_id,confidence,source_plugin,first_seen_utc,notes
+ipv4,10.10.99.5,C2 beacon destination (lab attacker),T1071.001,high,windows.netscan,2027-01-25T09:02:18Z,"port 443, non-TLS; confirmed by Zeek conn.log and Sysmon event 3"
+port,443,C2 destination port,T1071.001,medium,windows.netscan,2027-01-25T09:02:18Z,"beacon on 443 to mimic HTTPS without a TLS handshake"
+process_name,updater.exe,dropper that performed the injection,T1055.002,high,windows.psscan,2027-01-25T09:02:10Z,"ran from %LOCALAPPDATA%\Temp, parent explorer.exe, exited 09:02:25"
+file_path,C:\Users\m.ahmadi\AppData\Local\Temp\updater.exe,dropper image path,T1055.002,high,windows.dlllist,2027-01-25T09:02:10Z,"confirm on disk with $MFT/Prefetch (L2-02)"
+process_name,notepad.exe,injection host (PID 6132),T1055.002,high,windows.malware.malfind,2027-01-25T09:02:12Z,"RWX VadS region with MZ header; disk file is clean and signed"
+mutex,Global\59a2c7e1-l203,implant single-instance mutex (name is illustrative),T1055,medium,windows.handles,2027-01-25T09:02:14Z,"GUID-like mutant in notepad is anomalous; adjust to the real value in your lab"
+file_path,C:\Users\m.ahmadi\AppData\Local\Temp\~beacon.tmp,file opened by injected notepad,T1055,low,windows.handles,2027-01-25T09:02:18Z,"likely config/staging; carve and analyse in L2-07, not on a normal host"
+memory_region,PAGE_EXECUTE_READWRITE VadS with MZ in PID 6132,injected PE in memory,T1055.002,high,windows.malware.malfind,2027-01-25T09:20:08Z,"no backing file on disk = fileless; dump with --dump and hash before L2-07 analysis"
+behaviour,CreateRemoteThread empty StartModule,injection technique signature,T1055,high,sysmon_event_8,2027-01-25T09:02:14Z,"source updater.exe -> target notepad.exe; hunt this pattern fleet-wide"

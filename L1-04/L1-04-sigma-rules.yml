@@ -1,0 +1,148 @@
+# L1-04 : Phishing and email analysis - Sigma rules for the delivery-to-detonation chain.
+#
+# Sigma is the portable form; convert to your backend (Wazuh via sigmac/sigma-cli, Elastic, Splunk).
+# These mirror the Wazuh rules in L1-04-wazuh-rules.xml but are vendor-neutral and useful for the
+# Security Onion / Elastic side and for sharing. Field names use the Sysmon logsource taxonomy.
+#
+# ATT&CK version: v20.1.
+# Sample/scenario data is CONSTRUCTED (chapter note). Tune the IOC values to your own case.
+# Tested only by eye against the chapter samples; validate with your pipeline before enabling.
+---
+title: Disk image mounted (ISO/IMG/VHD) - phishing container candidate
+id: 7a1e0c40-1104-4a01-9a01-000000000401
+status: experimental
+description: Windows VHDMP mount of a disk image. Benign alone; a staging step for container-delivered phishing after Office blocked internet macros.
+references:
+  - https://attack.mitre.org/techniques/T1553/005/
+author: SOC handbook L1-04
+date: 2026/12/11
+logsource:
+  product: windows
+  service: vhdmp
+detection:
+  selection:
+    Provider_Name: 'Microsoft-Windows-VHDMP'
+    EventID: 1
+  condition: selection
+level: low
+tags:
+  - attack.defense-evasion
+  - attack.t1553.005
+falsepositives:
+  - Legitimate software distributed as ISO/VHD (drivers, installers), backup tools mounting VHDX
+---
+title: Execution from a mounted volume with explorer parent
+id: 7a1e0c40-1104-4a01-9a01-000000000410
+status: experimental
+description: A process launched by explorer.exe from a non-system drive letter, i.e. a double-click inside a mounted ISO/IMG whose contents carry no Mark-of-the-Web.
+references:
+  - https://attack.mitre.org/techniques/T1204/002/
+  - https://attack.mitre.org/techniques/T1553/005/
+author: SOC handbook L1-04
+date: 2026/12/11
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  selection:
+    ParentImage|endswith: '\explorer.exe'
+    Image|re: '(?i)^[D-Z]:\\'
+  filter_sys:
+    Image|contains:
+      - '\Program Files\'
+      - '\Windows\'
+  condition: selection and not filter_sys
+level: high
+tags:
+  - attack.execution
+  - attack.t1204.002
+  - attack.defense-evasion
+  - attack.t1553.005
+falsepositives:
+  - Users running portable apps from a USB or mapped drive
+---
+title: Script host runs a downloaded payload (HTML smuggling follow-on)
+id: 7a1e0c40-1104-4a01-9a01-000000000411
+status: experimental
+description: mshta/wscript/cscript executing a file from Downloads or Temp, the typical landing path of an HTML-smuggled dropper.
+references:
+  - https://attack.mitre.org/techniques/T1027/006/
+author: SOC handbook L1-04
+date: 2026/12/11
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  selection:
+    Image|endswith:
+      - '\mshta.exe'
+      - '\wscript.exe'
+      - '\cscript.exe'
+    CommandLine|re: '(?i)\\(Downloads|Temp)\\.+\.(hta|js|jse|vbs|vbe|wsf)'
+  condition: selection
+level: high
+tags:
+  - attack.defense-evasion
+  - attack.t1027.006
+  - attack.execution
+  - attack.t1204.002
+falsepositives:
+  - Rare legitimate HTA-based internal tools (document and allowlist)
+---
+title: LNK to interpreter with evasion flags
+id: 7a1e0c40-1104-4a01-9a01-000000000412
+status: experimental
+description: explorer.exe launching powershell/pwsh/cmd with encoded/hidden/download flags - the LNK-in-container execution step.
+references:
+  - https://attack.mitre.org/techniques/T1204/002/
+author: SOC handbook L1-04
+date: 2026/12/11
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  selection:
+    ParentImage|endswith: '\explorer.exe'
+    Image|endswith:
+      - '\powershell.exe'
+      - '\pwsh.exe'
+      - '\cmd.exe'
+    CommandLine|re: '(?i)(-enc(odedcommand)?\b|-w(indowstyle)?\s+hidden|-nop\b|-ep\s+bypass|frombase64string|\.DownloadString|invoke-webrequest|\biwr\b)'
+  condition: selection
+level: high
+tags:
+  - attack.execution
+  - attack.t1204.002
+falsepositives:
+  - Admin scripts launched via shortcut (document approved shortcuts)
+---
+title: DNS query or command line to known phishing IOC (2026-12-10 wave)
+id: 7a1e0c40-1104-4a01-9a01-000000000420
+status: experimental
+description: Sysmon DNS query (EventID 22) or process command line referencing the scenario phishing infrastructure. Replace values from L1-04-iocs.csv for your case.
+references:
+  - https://attack.mitre.org/techniques/T1566/002/
+author: SOC handbook L1-04
+date: 2026/12/11
+logsource:
+  product: windows
+detection:
+  dns:
+    EventID: 22
+    QueryName:
+      - 'corp-invoice-portal.com'
+      - 'corp-internal-billing.com'
+      - 'cdn-invoices.net'
+  proc:
+    EventID: 1
+    CommandLine|contains:
+      - 'corp-invoice-portal.com'
+      - 'cdn-invoices.net'
+      - '185.220.101.47'
+  condition: dns or proc
+level: high
+tags:
+  - attack.initial-access
+  - attack.t1566.002
+falsepositives:
+  - None expected for exact IOC values; broaden only with care

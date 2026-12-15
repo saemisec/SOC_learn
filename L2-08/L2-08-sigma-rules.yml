@@ -1,0 +1,406 @@
+# L2-08 : Cloud and identity logs - Sigma rules (chapter sections 3.4 to 3.9 and 4).
+#
+# Purpose : the portable form of the detections in L2-08-wazuh-rules.xml, for a client that runs Microsoft Sentinel,
+#           Splunk, Elastic or anything with a Sigma backend. Wazuh users: the XML file is the deployable form.
+# Field names : Entra rules use the Log Analytics table columns (SigninLogs, AuditLogs: ResultType, IPAddress,
+#           AuthenticationProtocol, OperationName ...). Some SigmaHQ azure rules use other names
+#           (e.g. properties.message for the audit activity). Check the field mapping of your backend.
+#           M365 rules use the UAL AuditData field names (Operation, Parameters, UserId ...). Parameters is an ARRAY of
+#           {Name, Value}; "|contains" works only if the backend flattens it to text. Test on a real record.
+#           AWS rules use CloudTrail record names. Azure Activity rules use the activity log JSON names.
+# Logsource : product azure / services signinlogs, auditlogs, activitylogs and product aws / service cloudtrail are
+#           used by SigmaHQ. "product: m365, service: exchange" was NOT confirmed against the SigmaHQ taxonomy for this
+#           chapter (section 10.4): adjust to what your pipeline defines.
+# The MFA-fatigue rule uses a Sigma correlation (type event_count), which needs a backend that supports Sigma 2.0
+#           correlations; otherwise implement the count in the SIEM (Wazuh: rule 102821).
+# Convert : sigma convert -t <backend> -p <pipeline> L2-08-sigma-rules.yml   (sigma-cli; L3-02 covers it in depth)
+# ATT&CK v20.1. Org domain in the rules: corp.example; corporate egress 192.0.2.10/32 and 192.0.2.200/32 (constructed
+#           values of chapter L2-08). Replace for a client.
+# Status : experimental. Not executed against a backend in the writing environment.
+
+title: M365 Inbox Rule Forwards or Redirects Mail to an External Address
+id: 6b1f3c2e-8a4d-4e7b-9c10-2d3e4f5a6b01
+status: experimental
+description: |
+  A user-level inbox rule created or changed in Outlook on the web or PowerShell forwards or redirects mail outside
+  the organisation. The core persistence and collection step of business email compromise.
+references:
+  - https://learn.microsoft.com/purview/audit-log-identify-mailbox-rules
+  - https://attack.mitre.org/techniques/T1114/003/
+author: L2-08 handbook
+date: 2027-03-02
+tags:
+  - attack.collection
+  - attack.t1114.003
+logsource:
+  product: m365
+  service: exchange
+detection:
+  selection_op:
+    Operation:
+      - New-InboxRule
+      - Set-InboxRule
+  selection_fwd:
+    Parameters|contains:
+      - 'ForwardTo'
+      - 'RedirectTo'
+      - 'ForwardAsAttachmentTo'
+  filter_internal:
+    Parameters|contains: '@corp.example'
+  condition: selection_op and selection_fwd and not filter_internal
+falsepositives:
+  - A user forwarding to their own private address (policy violation, not compromise - still a finding)
+  - Approved forwarding to an external accountant or service; keep an allow-list with an expiry date
+  - Rules that forward to an internal AND an external address are dropped by filter_internal; review those in the hunt
+level: high
+---
+title: M365 Inbox Rule Hides Mail (Delete, Mark Read, Obscure Folder)
+id: 6b1f3c2e-8a4d-4e7b-9c10-2d3e4f5a6b02
+status: experimental
+description: |
+  An inbox rule deletes matching mail or moves it to a folder users rarely open (RSS Feeds, Conversation History,
+  Archive). Attackers use it to hide replies from the real counterparty and security notifications.
+references:
+  - https://attack.mitre.org/techniques/T1564/008/
+author: L2-08 handbook
+date: 2027-03-02
+tags:
+  - attack.stealth
+  - attack.t1564.008
+logsource:
+  product: m365
+  service: exchange
+detection:
+  selection_op:
+    Operation:
+      - New-InboxRule
+      - Set-InboxRule
+  selection_delete:
+    Parameters|contains:
+      - 'DeleteMessage'
+      - 'SoftDeleteMessage'
+  selection_folder:
+    Parameters|contains:
+      - 'RSS Feeds'
+      - 'RSS Subscriptions'
+      - 'Conversation History'
+      - 'Archive'
+  condition: selection_op and (selection_delete or selection_folder)
+falsepositives:
+  - Users who file newsletters into Archive; tune with the rule name and the sender
+  - "DeleteMessage = False" also contains the string; refine on the backend if it keeps the Name/Value structure
+level: medium
+---
+title: M365 Mailbox Forwarding Set to External Address
+id: 6b1f3c2e-8a4d-4e7b-9c10-2d3e4f5a6b03
+status: experimental
+description: Mailbox-level forwarding (ForwardingSmtpAddress) configured to a domain outside the organisation.
+references:
+  - https://attack.mitre.org/techniques/T1114/003/
+author: L2-08 handbook
+date: 2027-03-02
+tags:
+  - attack.collection
+  - attack.t1114.003
+logsource:
+  product: m365
+  service: exchange
+detection:
+  selection:
+    Operation: Set-Mailbox
+    Parameters|contains: 'ForwardingSmtpAddress'
+  filter_internal:
+    Parameters|contains: '@corp.example'
+  filter_clear:
+    Parameters|re: 'ForwardingSmtpAddress[^}]*"Value"\s*:\s*""'
+  condition: selection and not 1 of filter_*
+falsepositives:
+  - Documented forwarding for a leaver to an external successor company (rare; needs a ticket)
+level: high
+---
+title: Entra ID MFA Prompt Not Completed
+id: 6b1f3c2e-8a4d-4e7b-9c10-2d3e4f5a6b04
+name: l208_mfa_not_completed
+status: experimental
+description: Base rule for the MFA fatigue correlation. One 500121 alone is normal noise.
+author: L2-08 handbook
+date: 2027-03-02
+tags:
+  - attack.credential-access
+  - attack.t1621
+logsource:
+  product: azure
+  service: signinlogs
+detection:
+  selection:
+    ResultType: 500121
+  condition: selection
+falsepositives:
+  - Users who ignore or miss prompts, new phone, broken Authenticator registration
+level: informational
+---
+title: Entra ID Possible MFA Fatigue
+id: 6b1f3c2e-8a4d-4e7b-9c10-2d3e4f5a6b05
+status: experimental
+description: Five or more MFA prompts not completed for one user within 15 minutes.
+author: L2-08 handbook
+date: 2027-03-02
+tags:
+  - attack.credential-access
+  - attack.t1621
+correlation:
+  type: event_count
+  rules:
+    - l208_mfa_not_completed
+  group-by:
+    - UserPrincipalName
+  timespan: 15m
+  condition:
+    gte: 5
+falsepositives:
+  - A broken client retrying in a loop (look at the app and the IP: one corporate IP and one app is a loop)
+level: high
+---
+title: Entra ID Sign-in With MFA Satisfied by Token Claim From Non-Corporate IP
+id: 6b1f3c2e-8a4d-4e7b-9c10-2d3e4f5a6b06
+status: experimental
+description: |
+  Successful interactive sign-in where both factors were "satisfied by claim in the token", from outside the
+  corporate egress. Normal for a returning user on a known device; suspicious on an unmanaged device from a new ASN,
+  the pattern of a replayed session cookie after adversary-in-the-middle phishing.
+references:
+  - https://learn.microsoft.com/entra/identity/monitoring-health/concept-sign-ins
+author: L2-08 handbook
+date: 2027-03-02
+tags:
+  - attack.lateral-movement
+  - attack.t1550.004
+  - attack.credential-access
+  - attack.t1539
+logsource:
+  product: azure
+  service: signinlogs
+detection:
+  selection:
+    ResultType: 0
+    IsInteractive: true
+    AuthenticationDetails|contains: 'MFA requirement satisfied by claim in the token'
+  filter_corp:
+    IPAddress|cidr:
+      - '192.0.2.10/32'
+      - '192.0.2.200/32'
+  filter_managed:
+    DeviceDetail|contains: '"isCompliant":true'
+  condition: selection and not 1 of filter_*
+falsepositives:
+  - Personal unmanaged devices where BYOD is allowed
+  - Home users without VPN; baseline per user before raising severity
+level: medium
+---
+title: Entra ID Device Code Authentication
+id: 6b1f3c2e-8a4d-4e7b-9c10-2d3e4f5a6b07
+status: experimental
+description: Device code flow sign-in. Rare for normal users; used by device code phishing to obtain tokens.
+author: L2-08 handbook
+date: 2027-03-02
+tags:
+  - attack.credential-access
+  - attack.t1528
+logsource:
+  product: azure
+  service: signinlogs
+detection:
+  selection:
+    AuthenticationProtocol: deviceCode
+  condition: selection
+falsepositives:
+  - Admins using Azure CLI or PowerShell with --use-device-code
+  - Conference room devices, smart TVs, IoT enrolment
+level: medium
+---
+title: Entra ID User Consent to Application With Mail or Tenant-Wide File Scopes
+id: 6b1f3c2e-8a4d-4e7b-9c10-2d3e4f5a6b08
+status: experimental
+description: A user (not an admin) consented to an app asking for mail or all-files scopes. Illicit consent grant pattern.
+references:
+  - https://attack.mitre.org/techniques/T1528/
+author: L2-08 handbook
+date: 2027-03-02
+tags:
+  - attack.credential-access
+  - attack.t1528
+  - attack.t1550.001
+logsource:
+  product: azure
+  service: auditlogs
+detection:
+  selection:
+    OperationName: Consent to application
+  selection_scopes:
+    TargetResources|contains:
+      - 'Mail.Read'
+      - 'Mail.ReadWrite'
+      - 'Mail.Send'
+      - 'Files.Read.All'
+      - 'Files.ReadWrite.All'
+      - 'Sites.Read.All'
+      - 'full_access_as_user'
+  condition: selection and selection_scopes
+falsepositives:
+  - Approved productivity apps; keep an allow-list of app IDs, not names (names can be copied)
+level: high
+---
+title: Entra ID User Reported Suspicious MFA Activity
+id: 6b1f3c2e-8a4d-4e7b-9c10-2d3e4f5a6b09
+status: experimental
+description: The user pressed "report" on an MFA prompt they did not start. The password is likely already known.
+author: L2-08 handbook
+date: 2027-03-02
+tags:
+  - attack.credential-access
+  - attack.t1621
+logsource:
+  product: azure
+  service: auditlogs
+detection:
+  selection:
+    OperationName: Suspicious activity reported
+  condition: selection
+falsepositives:
+  - Users reporting their own forgotten sign-in on another device (rare; ask)
+level: high
+---
+title: Entra ID New MFA Method Registered
+id: 6b1f3c2e-8a4d-4e7b-9c10-2d3e4f5a6b10
+status: experimental
+description: |
+  A new authentication method was registered. Low on its own; high when it follows a suspicious sign-in for the same
+  user within two hours or comes from an IP the user never used (join in the SIEM or use L2-08-cloud-hunt.py).
+author: L2-08 handbook
+date: 2027-03-02
+tags:
+  - attack.persistence
+  - attack.t1098.005
+logsource:
+  product: azure
+  service: auditlogs
+detection:
+  selection:
+    OperationName: User registered security info
+  condition: selection
+falsepositives:
+  - New phones, onboarding weeks, re-registration campaigns
+level: low
+---
+title: AWS CloudTrail Logging Stopped or Changed
+id: 6b1f3c2e-8a4d-4e7b-9c10-2d3e4f5a6b11
+status: experimental
+description: A trail was stopped, deleted or its event selectors changed.
+references:
+  - https://docs.aws.amazon.com/awscloudtrail/latest/userguide/cloudtrail-event-reference-record-contents.html
+author: L2-08 handbook
+date: 2027-03-02
+tags:
+  - attack.defense-impairment
+  - attack.t1685
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventSource: cloudtrail.amazonaws.com
+    eventName:
+      - StopLogging
+      - DeleteTrail
+      - UpdateTrail
+      - PutEventSelectors
+  condition: selection
+falsepositives:
+  - Planned trail migration by the cloud team (change ticket)
+level: high
+---
+title: AWS Console Login Without MFA
+id: 6b1f3c2e-8a4d-4e7b-9c10-2d3e4f5a6b12
+status: experimental
+description: Successful console sign-in of an IAM user without MFA.
+author: L2-08 handbook
+date: 2027-03-02
+tags:
+  - attack.initial-access
+  - attack.t1078.004
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventSource: signin.amazonaws.com
+    eventName: ConsoleLogin
+    responseElements.ConsoleLogin: Success
+    additionalEventData.MFAUsed: 'No'
+  filter_sso:
+    userIdentity.type: AssumedRole
+  condition: selection and not filter_sso
+falsepositives:
+  - Federated (SSO) sign-ins where MFA happens at the identity provider; filtered on AssumedRole, verify per org
+level: medium
+---
+title: AWS IAM Access Key Created
+id: 6b1f3c2e-8a4d-4e7b-9c10-2d3e4f5a6b13
+status: experimental
+description: A long-term access key was created. Persistence that survives a console password reset.
+author: L2-08 handbook
+date: 2027-03-02
+tags:
+  - attack.persistence
+  - attack.t1098.001
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventSource: iam.amazonaws.com
+    eventName: CreateAccessKey
+  condition: selection
+falsepositives:
+  - Key rotation by automation; filter on the automation principal ARN
+level: medium
+---
+title: Azure VM Run Command Executed
+id: 6b1f3c2e-8a4d-4e7b-9c10-2d3e4f5a6b14
+status: experimental
+description: Run Command executes a script inside a VM from the Azure control plane, as SYSTEM or root.
+author: L2-08 handbook
+date: 2027-03-02
+tags:
+  - attack.execution
+  - attack.t1651
+logsource:
+  product: azure
+  service: activitylogs
+detection:
+  selection:
+    operationName: MICROSOFT.COMPUTE/VIRTUALMACHINES/RUNCOMMAND/ACTION
+  condition: selection
+falsepositives:
+  - Admins troubleshooting VMs without network access
+level: high
+---
+title: Azure Diagnostic Setting Deleted
+id: 6b1f3c2e-8a4d-4e7b-9c10-2d3e4f5a6b15
+status: experimental
+description: A diagnostic setting was removed; logs it exported (often to the SIEM) stop.
+author: L2-08 handbook
+date: 2027-03-02
+tags:
+  - attack.defense-impairment
+  - attack.t1685
+logsource:
+  product: azure
+  service: activitylogs
+detection:
+  selection:
+    operationName: MICROSOFT.INSIGHTS/DIAGNOSTICSETTINGS/DELETE
+  condition: selection
+falsepositives:
+  - Logging redesign by the platform team (change ticket)
+level: high

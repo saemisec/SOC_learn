@@ -1,0 +1,38 @@
+# L1-05 : Network security monitoring - threshold.config examples for OFFLINE testing on SRV-LNX01.
+#
+# On so01 do NOT edit threshold.conf by hand: Security Onion 2.4 generates it from the overrides you create in
+# SOC > Detections > (rule) > TUNING (types: Threshold, Suppress, Modify). Hand edits are overwritten.
+# This file exists so you can SEE the effect of each tuning choice with the chapter PCAP before you click it:
+#
+#   suricata -r reboot.pcap -S L1-05-suricata.rules -l /tmp/l105-t -k none \
+#            --set vars.address-groups.HOME_NET="[10.10.10.0/24]" \
+#            --set threshold-file=$PWD/L1-05-threshold.conf
+#   jq -r 'select(.event_type=="alert") | .alert.signature_id' /tmp/l105-t/eve.json | sort | uniq -c
+#
+# Syntax per Suricata 8.0 "Global-Thresholds":
+#   threshold gen_id <gid>, sig_id <sid>, type <threshold|limit|both|backoff>, track <by_src|by_dst|by_rule|by_both|by_flow>, count <N>, seconds <T>
+#   suppress  gen_id <gid>, sig_id <sid>[, track <by_src|by_dst|by_either>, ip <ip|cidr|var>]
+#   rate_filter gen_id <gid>, sig_id <sid>, track <...>, count <N>, seconds <T>, new_action <action>, timeout <T>
+# gen_id is 1 for normal rules.
+# Important: a suppressed rule is still EVALUATED. Its other effects (flowbits, etc.) still happen; only the alert
+# output is suppressed. Suppression is not a performance fix.
+#
+# Uncomment ONE option at a time and compare the counts. Chapter section 3.12 explains which one is right and why.
+
+# Option A - limit: at most one alert per source host per hour for the noisy SMB rule.
+#            Keeps visibility (each host still appears once per hour), cuts the reboot noise.
+#threshold gen_id 1, sig_id 1130023, type limit, track by_src, count 1, seconds 3600
+
+# Option B - suppress by destination DC01.  DO NOT USE IN PRODUCTION.
+#            Silences EVERY executable moved to or from DC01 over SMB, including PsExec-style lateral movement
+#            TO the domain controller - the single most important case this rule exists for.
+#suppress gen_id 1, sig_id 1130023, track by_dst, ip 10.10.10.10
+
+# Option C - suppress by source for a known, documented scanner (pattern only; no scanner exists in this lab).
+#            Acceptable when the source is a single, owned, monitored host and the reason is in the ticket.
+#suppress gen_id 1, sig_id 1130020, track by_src, ip 10.10.10.31
+
+# Option D - the UA rule of the scenario: one alert per source per 30 minutes.
+#            Reduces queue noise during an active beacon but HIDES the rhythm in Alerts.
+#            The rhythm stays visible in Zeek conn/http in Hunt. Decide consciously; write the reason down.
+#threshold gen_id 1, sig_id 1130020, type limit, track by_src, count 1, seconds 1800

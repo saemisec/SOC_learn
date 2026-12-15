@@ -1,0 +1,153 @@
+#!/usr/bin/env python3
+"""
+L1-05 : Network security monitoring - noise report for NIDS alerts (chapter section 3.12).
+
+Answers the four questions you must answer BEFORE tuning a noisy signature:
+  1. How many alerts, over how many hours?                      (volume)
+  2. How many distinct sources / destinations?                   (breadth: broad logic or one talker?)
+  3. Does one (src, dst) pair dominate?                          (narrow exclusion possible?)
+  4. Is it periodic?                                             (scheduled job ... or a beacon - investigate!)
+and prints a tuning hint per SID. The hint is a starting point for a human decision, never an automatic action.
+
+Input (one or more files, JSON lines, auto-detected per line):
+  - Suricata eve.json            (event_type == "alert"; fields alert.signature_id, src_ip, dest_ip, timestamp)
+  - Security Onion Hunt export   (NDJSON with rule.uuid, rule.name, source.ip, destination.ip, @timestamp)
+    either nested ({"rule": {"uuid": ...}}) or flat ({"rule.uuid": ...}) keys are accepted.
+
+Usage (SRV-LNX01):
+  python3 L1-05-alert-noise-report.py /tmp/l105/eve.json --critical 10.10.10.10 --top 10
+  python3 L1-05-alert-noise-report.py so-export.ndjson --sid 1130023
+Options:
+  --critical IP[,IP]  hosts where a suppress/limit must never be proposed (default 10.10.10.10 = DC01)
+  --min-alerts N      only report SIDs with at least N alerts (default 5)
+Exit code 0. Python 3.8+. No third-party modules. Not run by the author (chapter section 10).
+"""
+import argparse
+import collections
+import datetime as dt
+import json
+import statistics
+import sys
+
+
+def get(d, dotted, default=None):
+    """Read 'a.b.c' from nested dicts, or the flat key 'a.b.c' if present."""
+    if dotted in d:
+        return d[dotted]
+    cur = d
+    for part in dotted.split("."):
+        if not isinstance(cur, dict) or part not in cur:
+            return default
+        cur = cur[part]
+    return cur
+
+
+def parse_ts(s):
+    if not s:
+        return None
+    s = str(s).replace("Z", "+00:00")
+    # eve.json: 2026-12-11T10:02:31.130512+0000  -> add the colon in the offset
+    if len(s) > 5 and (s[-5] in "+-") and s[-4:].isdigit():
+        s = s[:-2] + ":" + s[-2:]
+    try:
+        return dt.datetime.fromisoformat(s)
+    except ValueError:
+        return None
+
+
+def normalize(rec):
+    if rec.get("event_type") == "alert":
+        return (get(rec, "alert.signature_id"), get(rec, "alert.signature"), rec.get("src_ip"),
+                rec.get("dest_ip"), parse_ts(rec.get("timestamp")))
+    sid = get(rec, "rule.uuid")
+    if sid is not None:
+        return (sid, get(rec, "rule.name"), get(rec, "source.ip"), get(rec, "destination.ip"),
+                parse_ts(get(rec, "@timestamp") or get(rec, "timestamp")))
+    return None
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("files", nargs="+")
+    ap.add_argument("--sid", type=str, default=None)
+    ap.add_argument("--critical", default="10.10.10.10")
+    ap.add_argument("--min-alerts", type=int, default=5)
+    ap.add_argument("--top", type=int, default=10)
+    a = ap.parse_args()
+    critical = {x.strip() for x in a.critical.split(",") if x.strip()}
+
+    alerts = collections.defaultdict(list)
+    names, bad = {}, 0
+    for fn in a.files:
+        with open(fn, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    n = normalize(json.loads(line))
+                except json.JSONDecodeError:
+                    bad += 1
+                    continue
+                if not n or n[0] is None:
+                    continue
+                sid = str(n[0])
+                if a.sid and sid != a.sid:
+                    continue
+                names[sid] = n[1] or names.get(sid, "-")
+                alerts[sid].append(n)
+
+    ranked = sorted(alerts.items(), key=lambda kv: len(kv[1]), reverse=True)
+    print("L1-05 alert noise report  files={}  bad_lines={}".format(len(a.files), bad))
+    print("{:>9} {:>6} {:>5} {:>5} {:>7} {:>8}  {}".format("sid", "alerts", "srcs", "dsts", "hours", "top_pair", "name"))
+    shown = 0
+    for sid, rows in ranked:
+        if len(rows) < a.min_alerts or shown >= a.top:
+            continue
+        shown += 1
+        srcs = collections.Counter(r[2] for r in rows)
+        dsts = collections.Counter(r[3] for r in rows)
+        pairs = collections.Counter((r[2], r[3]) for r in rows)
+        times = sorted(r[4] for r in rows if r[4])
+        hours = ((times[-1] - times[0]).total_seconds() / 3600) if len(times) > 1 else 0.0
+        (ps, pd), pc = pairs.most_common(1)[0]
+        share = pc / len(rows)
+        print("{:>9} {:>6} {:>5} {:>5} {:>7.1f} {:>7.0%}  {}".format(sid, len(rows), len(srcs), len(dsts), hours, share, names[sid]))
+        print("           top sources : " + ", ".join("{} ({})".format(k, v) for k, v in srcs.most_common(3)))
+        print("           top dests   : " + ", ".join("{} ({})".format(k, v) for k, v in dsts.most_common(3)))
+
+        # periodicity of the dominant pair
+        ptimes = sorted(r[4] for r in rows if r[4] and (r[2], r[3]) == (ps, pd))
+        periodic = ""
+        if len(ptimes) >= 6:
+            gaps = [(b - c).total_seconds() for c, b in zip(ptimes, ptimes[1:]) if (b - c).total_seconds() > 1]
+            if len(gaps) >= 5:
+                med = statistics.median(gaps)
+                cv = statistics.pstdev(gaps) / statistics.mean(gaps) if statistics.mean(gaps) else 0
+                if cv < 0.3:
+                    periodic = "periodic: median gap {:.0f}s, cv {:.2f}".format(med, cv)
+        if periodic:
+            print("           " + periodic + "  -> scheduled job OR beacon. Prove which one BEFORE tuning.")
+
+        # hint
+        if share >= 0.8 and len(srcs) <= 3:
+            target = "by_src {}".format(ps) if len(srcs) == 1 else "by_dst {}".format(pd)
+            ip = ps if len(srcs) == 1 else pd
+            if ip in critical:
+                hint = ("one pair dominates, but {} is CRITICAL: do not suppress or limit on it. "
+                        "Use a Modify override that excludes the exact benign pattern, or fix the root cause.").format(ip)
+            else:
+                hint = ("one pair dominates: verify it is benign, then consider a narrow suppress {} "
+                        "with an owner and review date in the ticket.").format(target)
+        elif len(srcs) > 10 and len(dsts) > 10:
+            hint = "broad logic (many sources and destinations): the rule itself is too generic. Modify or rewrite it; do not suppress."
+        else:
+            hint = "mixed: read samples of each top pair. Consider threshold type limit, track by_src, to keep one alert per host per period."
+        print("           hint        : " + hint)
+    if shown == 0:
+        print("(no SID with at least {} alerts)".format(a.min_alerts))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

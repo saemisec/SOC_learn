@@ -1,0 +1,209 @@
+<!--
+  L2-11 : detections that should have caught the L2-11 tickets (T-2111 .. T-2122)
+  File    : /var/ossec/etc/rules/L2-11-wazuh-rules.xml on the Wazuh manager (10.10.10.50, or B-SIEM1 for client B)
+  Range   : 102000-102099 (L2-10 has no rules; L2-0N uses 102N00; L3-0N uses 103N00)
+  Version : written for Wazuh 4.14.11. NOT executed in the writing environment.
+  Test    : /var/ossec/bin/wazuh-logtest with the sample events of each ticket, then systemctl restart wazuh-manager
+
+  Parent IDs:
+    61603 Sysmon EID 1      (verified in earlier chapters)
+    61605 Sysmon EID 3      (inferred, "61602+N" pattern from L2-03)
+    61613 Sysmon EID 11     (inferred)
+    61650 Sysmon EID 22     (uncertain, see L1-04 ledger)
+    60106 Security 4624     (from L1 chapters)
+    61138 System 7045       (from L2-06)
+    100300 BASE-03 Kerberoast RC4
+    102816 L2-08 UpdateInboxRules
+  Check every inferred parent with wazuh-logtest before relying on it.
+
+  CDB lists (create, then add to <ruleset> in ossec.conf as <list>etc/lists/l211/NAME</list>):
+    etc/lists/l211/l211-sync-servers          10.10.10.12:SYNC01
+    etc/lists/l211/l211-rc4-exception-spn     svc-report:HTTP/reports.corp.internal
+    etc/lists/l211/l211-rc4-app-clients       ::ffff:10.10.10.21:WS01
+                                              10.10.10.21:WS01
+    etc/lists/l211/l211-device-bind-accounts  svc-pan-ldap:B-FW-EDGE
+    etc/lists/l211/l211-device-ips            10.20.0.1:B-FW-EDGE
+  Keys are case sensitive (match_key). Add the case variants you see in your events.
+-->
+
+<group name="local,l211,">
+
+  <!-- T-2111 : real execution of mimikatz, even if renamed -->
+  <rule id="102000" level="14">
+    <if_sid>61603</if_sid>
+    <field name="win.eventdata.originalFileName" type="pcre2">(?i)^mimikatz\.exe$</field>
+    <description>L2-11 T-2111: mimikatz executed (OriginalFileName) on $(win.system.computer) by $(win.eventdata.user)</description>
+    <mitre>
+      <id>T1003.001</id>
+    </mitre>
+  </rule>
+
+  <!-- T-2111 : known hacktool file written in a user profile. Context only, low level -->
+  <rule id="102001" level="8">
+    <if_sid>61613</if_sid>
+    <field name="win.eventdata.targetFilename" type="pcre2">(?i)\\Users\\[^\\]+\\.*\\(mimikatz|rubeus|sharphound|adfind|procdump64?)\.exe$</field>
+    <description>L2-11 T-2111: known hacktool file written in a user profile: $(win.eventdata.targetFilename)</description>
+    <mitre>
+      <id>T1105</id>
+    </mitre>
+  </rule>
+
+  <!-- T-2112 : network logon to a server from the VPN pool with a workstation name outside the company pattern.
+       Client C values. Adapt the IP prefix and the name pattern for each client. -->
+  <rule id="102005" level="10">
+    <if_sid>60106</if_sid>
+    <field name="win.eventdata.logonType">^3$</field>
+    <field name="win.eventdata.ipAddress" type="pcre2">^172\.16\.60\.\d+$</field>
+    <field name="win.eventdata.workstationName" type="pcre2">^(?!C-PC\d{2}$).+</field>
+    <description>L2-11 T-2112: network logon by $(win.eventdata.targetUserName) from VPN pool $(win.eventdata.ipAddress) with non-corporate workstation name $(win.eventdata.workstationName)</description>
+    <mitre>
+      <id>T1133</id>
+      <id>T1078.002</id>
+    </mitre>
+  </rule>
+
+  <!-- T-2113 : RC4 ticket for an account in the RC4 exception list, requested from a host that is not an app client.
+       Two <list> conditions in one rule: verify support in 4.14. If not supported, split into a parent and a child rule. -->
+  <rule id="102010" level="13">
+    <if_sid>100300</if_sid>
+    <list field="win.eventdata.serviceName" lookup="match_key">etc/lists/l211/l211-rc4-exception-spn</list>
+    <list field="win.eventdata.ipAddress" lookup="not_match_key">etc/lists/l211/l211-rc4-app-clients</list>
+    <description>L2-11 T-2113: RC4 ticket for exception account $(win.eventdata.serviceName) requested from non-client host $(win.eventdata.ipAddress) - possible Kerberoasting</description>
+    <mitre>
+      <id>T1558.003</id>
+    </mitre>
+  </rule>
+
+  <!-- T-2114 : DNS over UDP/53 sent directly by a process that is not the Windows DNS client -->
+  <rule id="102015" level="12">
+    <if_sid>61605</if_sid>
+    <field name="win.eventdata.protocol">^udp$</field>
+    <field name="win.eventdata.destinationPort">^53$</field>
+    <field name="win.eventdata.image" type="pcre2">(?i)^(?!C:\\Windows\\System32\\(svchost|dns|lsass)\.exe$).+</field>
+    <description>L2-11 T-2114: $(win.eventdata.image) sent DNS directly to $(win.eventdata.destinationIp) - possible DNS tunneling tool</description>
+    <mitre>
+      <id>T1071.004</id>
+    </mitre>
+  </rule>
+
+  <!-- T-2117 : Entra Connect connector account logs on from a host that is not a sync server -->
+  <rule id="102020" level="14">
+    <if_sid>60106</if_sid>
+    <field name="win.eventdata.targetUserName" type="pcre2">(?i)^(MSOL_|AAD_)</field>
+    <list field="win.eventdata.ipAddress" lookup="not_match_key">etc/lists/l211/l211-sync-servers</list>
+    <description>L2-11 T-2117: sync connector account $(win.eventdata.targetUserName) logged on from $(win.eventdata.ipAddress), not a sync server - possible DCSync with stolen connector credentials</description>
+    <mitre>
+      <id>T1078.002</id>
+      <id>T1003.006</id>
+    </mitre>
+  </rule>
+
+  <!-- T-2117 : connector account with NTLM. Baseline is Kerberos from SYNC01 -->
+  <rule id="102021" level="12">
+    <if_sid>60106</if_sid>
+    <field name="win.eventdata.targetUserName" type="pcre2">(?i)^(MSOL_|AAD_)</field>
+    <field name="win.eventdata.authenticationPackageName" type="pcre2">(?i)^NTLM$</field>
+    <description>L2-11 T-2117: sync connector account $(win.eventdata.targetUserName) used NTLM from $(win.eventdata.ipAddress)</description>
+    <mitre>
+      <id>T1078.002</id>
+    </mitre>
+  </rule>
+
+  <!-- T-2118 : Edge or Google updater name running from a user-writable path -->
+  <rule id="102025" level="12">
+    <if_sid>61603</if_sid>
+    <field name="win.eventdata.image" type="pcre2">(?i)\\Users\\[^\\]+\\AppData\\.*\\(msedgeupdate|microsoftedgeupdate|googleupdate)\.exe$</field>
+    <description>L2-11 T-2118: updater name running from user profile: $(win.eventdata.image) (real updaters live under Program Files)</description>
+    <mitre>
+      <id>T1036.005</id>
+    </mitre>
+  </rule>
+
+  <!-- T-2119 : dllhost.exe without /Processid. negate="yes" on field: verify support in 4.14 -->
+  <rule id="102030" level="12">
+    <if_sid>61603</if_sid>
+    <field name="win.eventdata.image" type="pcre2">(?i)\\dllhost\.exe$</field>
+    <field name="win.eventdata.commandLine" type="pcre2" negate="yes">(?i)/processid:</field>
+    <description>L2-11 T-2119: dllhost.exe started without /Processid on $(win.system.computer), parent $(win.eventdata.parentImage) - possible process hollowing</description>
+    <mitre>
+      <id>T1055.012</id>
+    </mitre>
+  </rule>
+
+  <!-- T-2119 : dllhost.exe whose parent is not svchost.exe -->
+  <rule id="102031" level="12">
+    <if_sid>61603</if_sid>
+    <field name="win.eventdata.image" type="pcre2">(?i)\\dllhost\.exe$</field>
+    <field name="win.eventdata.parentImage" type="pcre2">(?i)^(?!C:\\Windows\\System32\\svchost\.exe$).+</field>
+    <description>L2-11 T-2119: dllhost.exe with unusual parent $(win.eventdata.parentImage)</description>
+    <mitre>
+      <id>T1055.012</id>
+    </mitre>
+  </rule>
+
+  <!-- T-2121 : service ImagePath with the default PowerShell service-execution pattern of a commercial C2 framework -->
+  <rule id="102035" level="15">
+    <if_sid>61138</if_sid>
+    <field name="win.eventdata.imagePath" type="pcre2">(?i)%COMSPEC%\s+/b\s+/c\s+start\s+/b\s+/min\s+powershell.*-enc</field>
+    <description>L2-11 T-2121: service $(win.eventdata.serviceName) installed with encoded PowerShell ImagePath on $(win.system.computer) - C2 lateral movement pattern</description>
+    <mitre>
+      <id>T1543.003</id>
+      <id>T1569.002</id>
+      <id>T1059.001</id>
+    </mitre>
+  </rule>
+
+  <!-- T-2121 : rundll32.exe with no arguments (default sacrificial process of several C2 frameworks) -->
+  <rule id="102036" level="12">
+    <if_sid>61603</if_sid>
+    <field name="win.eventdata.image" type="pcre2">(?i)\\(System32|SysWOW64)\\rundll32\.exe$</field>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)^"?C:\\Windows\\(System32|SysWOW64|sysnative)\\rundll32\.exe"?\s*$</field>
+    <description>L2-11 T-2121: rundll32.exe started without arguments by $(win.eventdata.parentImage) on $(win.system.computer)</description>
+    <mitre>
+      <id>T1218.011</id>
+    </mitre>
+  </rule>
+
+  <!-- T-2121 : AdFind execution -->
+  <rule id="102037" level="12">
+    <if_sid>61603</if_sid>
+    <field name="win.eventdata.originalFileName" type="pcre2">(?i)^adfind\.exe$</field>
+    <description>L2-11 T-2121: AdFind executed on $(win.system.computer): $(win.eventdata.commandLine)</description>
+    <mitre>
+      <id>T1087.002</id>
+      <id>T1018</id>
+    </mitre>
+  </rule>
+
+  <!-- T-2121 / T-2122 : a device bind account (firewall LDAP bind) logs on from anywhere except the device itself -->
+  <rule id="102040" level="13">
+    <if_sid>60106</if_sid>
+    <list field="win.eventdata.targetUserName" lookup="match_key">etc/lists/l211/l211-device-bind-accounts</list>
+    <list field="win.eventdata.ipAddress" lookup="not_match_key">etc/lists/l211/l211-device-ips</list>
+    <description>L2-11 T-2121: device bind account $(win.eventdata.targetUserName) logged on from $(win.eventdata.ipAddress), not from its device</description>
+    <mitre>
+      <id>T1078.002</id>
+    </mitre>
+  </rule>
+
+  <!-- T-2116 : Outlook/EWS rule that moves mail to a rarely used folder or marks it as read (child of L2-08 102816) -->
+  <rule id="102045" level="12">
+    <if_sid>102816</if_sid>
+    <match type="pcre2">(?i)(Conversation History|RSS|Archive|Junk|MarkAsRead)</match>
+    <description>L2-11 T-2116: client-side inbox rule hides mail (move to rarely used folder or mark as read)</description>
+    <mitre>
+      <id>T1564.008</id>
+    </mitre>
+  </rule>
+
+  <!-- T-2116 : client-side inbox rule removed -->
+  <rule id="102046" level="10">
+    <if_sid>102816</if_sid>
+    <match type="pcre2">(?i)RemoveMailboxRule</match>
+    <description>L2-11 T-2116: client-side inbox rule removed - check whether it was created recently by a new IP</description>
+    <mitre>
+      <id>T1070.008</id>
+    </mitre>
+  </rule>
+
+</group>

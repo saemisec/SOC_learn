@@ -1,0 +1,235 @@
+<!--
+  L3-07 : Automation and SOAR
+  Rules for the SOAR pipeline: the end-to-end canary, the status events of the glue script
+  (L3-07-custom-l307-thehive.py), the containment actions on the endpoint (L3-07-l307-isolate.ps1) and the
+  L1-07 isolation events that had no rule until now.
+
+  Rule ID range used by L3-07 : 103700-103799.
+  Earlier ranges: L1-06 101600-101699, L1-07 101700-101799, L3-01 103100-103199, L3-02 103200-103299,
+  L3-03 103300-103399, L3-04 103400-103499, L3-06 103600-103699, L3-08 103800-103899.
+
+  Install on the Wazuh manager (10.10.10.50), root:
+    cp L3-07-wazuh-rules.xml /var/ossec/etc/rules/
+    chown wazuh:wazuh /var/ossec/etc/rules/L3-07-wazuh-rules.xml && chmod 660 /var/ossec/etc/rules/L3-07-wazuh-rules.xml
+    /var/ossec/bin/wazuh-analysisd -t && systemctl restart wazuh-manager
+
+  Built against the Wazuh 4.14.11 ruleset and ATT&CK v20.1. Parents (built-in or earlier chapters; re-check after
+  every upgrade, chapter section 10.4):
+    61603, 61618   Sysmon 1 base and svchost child (L1-02, L1-03, L3-06)
+    60009          Windows eventchannel INFORMATION base (used by L3-04 for L304VRDeploy; INFERRED there, same here)
+    json decoder   events written to the queue socket as "1:l307-soar:{json}" (same pattern as L3-06 "1:misp:")
+
+  Shadowing (L1-02 section 2.6): 103700 is a sibling of every other local child of 61603/61618. The canary marker
+  is a plain cmd.exe /c echo, so no other local rule should match it first. Test with wazuh-logtest -v.
+
+  Status events are created by the MANAGER: agent.name is "wazuh". The real host is data.source.agent_name
+  (the lesson of L3-06 insight 6.5).
+
+  ATT&CK: only 103740 carries a mapping (T1685.007, v20.1). The rest are pipeline health and audit, not observed
+  techniques.
+-->
+
+<!-- ============================ End-to-end canary ============================ -->
+<group name="local,l307,l307_canary,lab_health,">
+
+  <!-- L3-07-Invoke-SoarCanary.ps1 runs: cmd.exe /c echo L307-SOAR-CANARY-<host>-<yyyyMMddTHHmmssZ>
+       Level 7 so it is visible, and its ID is in the <rule_id> list of the integration, so it walks the whole
+       pipeline: Wazuh -> glue -> TheHive alert -> Cortex -> case -> Shuffle approval -> active response.
+       The glue treats it as containment-eligible ONLY because L3-07-l307-soar.example.json lists 103700. -->
+  <rule id="103700" level="7">
+    <if_sid>61603, 61618</if_sid>
+    <field name="win.eventdata.commandLine" type="pcre2">L307-SOAR-CANARY-[A-Za-z0-9-]+-\d{8}T\d{6}Z</field>
+    <description>L3-07 canary: SOAR pipeline test on $(win.system.computer) by $(win.eventdata.user)</description>
+  </rule>
+
+</group>
+
+<!-- ============================ Glue status (queue socket, decoded as JSON) ============================ -->
+<group name="local,l307,soar,">
+
+  <!-- A Wazuh alert became a new TheHive alert. Level 3: indexed, not a queue item. This is the audit trail
+       that lets you prove later which Wazuh alert produced which TheHive alert (thehive.source_ref). -->
+  <rule id="103710" level="3">
+    <decoded_as>json</decoded_as>
+    <field name="integration">^l307$</field>
+    <field name="l307.status">^created$</field>
+    <description>L3-07 SOAR: Wazuh alert $(source.alert_id) (rule $(source.rule_id), $(source.agent_name)) -> TheHive alert $(thehive.source_ref)</description>
+    <group>l307_created,</group>
+  </rule>
+
+  <!-- A duplicate was folded into an existing TheHive alert. Level 3. The count is in l307.occurrences.
+       Do NOT raise this: a storm of duplicates is visible as a storm of 103711 in the dashboard. -->
+  <rule id="103711" level="3">
+    <decoded_as>json</decoded_as>
+    <field name="integration">^l307$</field>
+    <field name="l307.status">^dedup$</field>
+    <description>L3-07 SOAR: duplicate of $(thehive.source_ref) on $(source.agent_name) (occurrence $(l307.occurrences))</description>
+    <group>l307_dedup,</group>
+  </rule>
+
+  <!-- The glue promoted the alert to a case and asked Shuffle for a human approval. Level 5. -->
+  <rule id="103712" level="5">
+    <decoded_as>json</decoded_as>
+    <field name="integration">^l307$</field>
+    <field name="l307.status">^containment_requested$</field>
+    <description>L3-07 SOAR: containment approval requested for $(source.agent_name) (request $(l307.request_id), case $(thehive.case_number), expires $(l307.expires))</description>
+    <group>l307_containment,</group>
+  </rule>
+
+  <!-- Containment was NOT requested although the rule is containment-eligible: protected host, host outside the
+       allowed pattern, or response_enabled=false (kill switch). Level 6: a human must contain by hand. -->
+  <rule id="103713" level="6">
+    <decoded_as>json</decoded_as>
+    <field name="integration">^l307$</field>
+    <field name="l307.status">^containment_skipped$</field>
+    <description>L3-07 SOAR: containment NOT requested for $(source.agent_name): $(l307.reason)</description>
+    <group>l307_containment,</group>
+  </rule>
+
+  <!-- TheHive, Cortex or Shuffle did not answer. The alert is in the spool and will be retried.
+       Level 8: until the retry succeeds, a Wazuh alert is NOT in case management. -->
+  <rule id="103720" level="8">
+    <decoded_as>json</decoded_as>
+    <field name="integration">^l307$</field>
+    <field name="l307.status">^error$</field>
+    <description>L3-07 SOAR: pipeline error for Wazuh alert $(source.alert_id) on $(source.agent_name): $(l307.error) (spooled)</description>
+    <group>l307_error,lab_health,</group>
+  </rule>
+
+  <!-- A spooled alert reached TheHive on retry. Level 3. -->
+  <rule id="103721" level="3">
+    <decoded_as>json</decoded_as>
+    <field name="integration">^l307$</field>
+    <field name="l307.status">^spool_ok$</field>
+    <description>L3-07 SOAR: spooled Wazuh alert $(source.alert_id) delivered to TheHive on retry</description>
+    <group>l307_error,lab_health,</group>
+  </rule>
+
+  <!-- A spooled alert was given up after max_spool_age_s (default 24 h). Level 10: this alert never reached
+       case management. Somebody must read it in Wazuh by hand. -->
+  <rule id="103722" level="10">
+    <decoded_as>json</decoded_as>
+    <field name="integration">^l307$</field>
+    <field name="l307.status">^dropped$</field>
+    <description>L3-07 SOAR: Wazuh alert $(source.alert_id) (rule $(source.rule_id), $(source.agent_name)) DROPPED after retries: triage it in Wazuh by hand</description>
+    <group>l307_error,lab_health,</group>
+  </rule>
+
+  <!-- Some analyzers failed or returned nothing usable for a new alert. Level 4: "no colour" is not "green". -->
+  <rule id="103723" level="4">
+    <decoded_as>json</decoded_as>
+    <field name="integration">^l307$</field>
+    <field name="l307.status">^enrichment_partial$</field>
+    <description>L3-07 SOAR: enrichment partial for $(thehive.source_ref): $(l307.error)</description>
+    <group>l307_error,</group>
+  </rule>
+
+</group>
+
+<!-- ============================ Containment on the endpoint (L3-07-l307-isolate.ps1) ============================ -->
+<!-- The AR script writes Application events with source L307Soar (eventcreate, type INFORMATION, so all IDs hang
+     off 60009). IDs: 300 executed, 301 refused (expired), 302 refused (host not allowed), 303 already isolated,
+     304 error, 305 refused (bad request). -->
+<group name="local,l307,soar,windows,">
+
+  <rule id="103730" level="10">
+    <if_sid>60009</if_sid>
+    <field name="win.system.providerName">^L307Soar$</field>
+    <field name="win.system.eventID">^300$</field>
+    <description>L3-07 SOAR: approved isolation EXECUTED on $(win.system.computer)</description>
+    <group>l307_ar,</group>
+  </rule>
+
+  <rule id="103731" level="7">
+    <if_sid>60009</if_sid>
+    <field name="win.system.providerName">^L307Soar$</field>
+    <field name="win.system.eventID">^301$</field>
+    <description>L3-07 SOAR: isolation REFUSED on $(win.system.computer): approval arrived after the request expired</description>
+    <group>l307_ar,</group>
+  </rule>
+
+  <!-- A request to isolate a host outside the allowed pattern reached the endpoint. Three layers should have
+       stopped it before (glue protected list, Wazuh RBAC). If you see this, one of them is broken: level 12. -->
+  <rule id="103732" level="12">
+    <if_sid>60009</if_sid>
+    <field name="win.system.providerName">^L307Soar$</field>
+    <field name="win.system.eventID">^302$</field>
+    <description>L3-07 SOAR: isolation REFUSED on protected host $(win.system.computer): check glue protected_hosts and Wazuh RBAC</description>
+    <group>l307_ar,</group>
+  </rule>
+
+  <rule id="103733" level="3">
+    <if_sid>60009</if_sid>
+    <field name="win.system.providerName">^L307Soar$</field>
+    <field name="win.system.eventID">^30[35]$</field>
+    <description>L3-07 SOAR: isolation request on $(win.system.computer) not executed (already isolated or bad request)</description>
+    <group>l307_ar,</group>
+  </rule>
+
+  <rule id="103734" level="8">
+    <if_sid>60009</if_sid>
+    <field name="win.system.providerName">^L307Soar$</field>
+    <field name="win.system.eventID">^304$</field>
+    <description>L3-07 SOAR: isolation FAILED on $(win.system.computer): the host is NOT contained</description>
+    <group>l307_ar,</group>
+  </rule>
+
+</group>
+
+<!-- ============================ L1-07 isolation events (source L107Isolation) ============================ -->
+<!-- L1-07-Set-HostIsolation.ps1 writes 200 isolated / 201 released / 202 released with errors. No chapter had a
+     rule for them. Every isolation, manual or from SOAR, is now visible in the SIEM. 202 is written with type ERROR
+     by L1-07, so it may hang off a different eventchannel base than 60009 (chapter 10.4); 103737 uses if_group
+     windows to be safe and is placed last. -->
+<group name="local,l307,containment,windows,">
+
+  <rule id="103735" level="8">
+    <if_sid>60009</if_sid>
+    <field name="win.system.providerName">^L107Isolation$</field>
+    <field name="win.system.eventID">^200$</field>
+    <description>L3-07: host $(win.system.computer) network-ISOLATED with L1-07-Set-HostIsolation.ps1</description>
+  </rule>
+
+  <rule id="103736" level="5">
+    <if_sid>60009</if_sid>
+    <field name="win.system.providerName">^L107Isolation$</field>
+    <field name="win.system.eventID">^201$</field>
+    <description>L3-07: host $(win.system.computer) RELEASED from isolation</description>
+  </rule>
+
+  <rule id="103737" level="8">
+    <if_group>windows</if_group>
+    <field name="win.system.providerName">^L107Isolation$</field>
+    <field name="win.system.eventID">^202$</field>
+    <description>L3-07: host $(win.system.computer) released from isolation WITH ERRORS: check the firewall rules by hand</description>
+  </rule>
+
+</group>
+
+<!-- ============================ Lab boundary : attacker segment -> SOAR hosts ============================ -->
+<!-- MikroTik drop rule "L3-07 protect HIVE01 SHUF01" logs with prefix ATK-SOAR (chapter section 3.2). Child of the
+     L1-02 rule 101201 (forward from 10.10.99.0/24), like L1-03 101306 for ATK-TOOLS. The SOAR hosts hold API keys
+     for TheHive, Cortex, the Wazuh API (active response) and the report mailbox: an attacker who reaches them can
+     impair or abuse the automated defence (ATT&CK v20.1 T1685.007 Impair Autonomous Defenses). -->
+<group name="local,l307,lab_boundary,firewall,">
+  <rule id="103740" level="8">
+    <if_sid>101201</if_sid>
+    <match>ATK-SOAR </match>
+    <description>L3-07: attacker segment host $(srcip) tried to reach a SOAR host $(dstip):$(dstport) (dropped)</description>
+    <mitre>
+      <id>T1685.007</id>
+    </mitre>
+  </rule>
+</group>
+
+<!-- ============================ Anchor for the active-response block (never matches) ============================ -->
+<!-- Only needed if your build refuses an API-triggered active response without an <active-response> block
+     (chapter 10.4). The block in L3-07-wazuh-ossec-additions.xml (commented out) binds l307-isolate to this rule,
+     so the command is NEVER started by a rule, only by the API after human approval. -->
+<group name="local,l307,soar,">
+  <rule id="103799" level="0">
+    <if_sid>103700</if_sid>
+    <match>^L307-ANCHOR-NEVER-MATCHES-7f3a9c$</match>
+    <description>L3-07: anchor for the l307-isolate active-response block (never fires)</description>
+  </rule>
+</group>

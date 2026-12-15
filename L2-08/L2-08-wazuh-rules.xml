@@ -1,0 +1,475 @@
+<!--
+  L2-08 : Cloud and identity logs
+  Rules for Entra ID sign-in logs, Entra audit logs, the Microsoft 365 unified audit log (UAL), AWS CloudTrail and the
+  Azure Activity log, as replayed into the lab by L2-08-replay-to-wazuh.py (chapter sections 3.2 to 3.10).
+
+  Rule ID range used by L2-08: 102800-102899.
+
+  READ THIS FIRST : these rules match the chapter's REPLAY format ("integration":"l208-replay", fields signin.*,
+  audit.*, ual.*, cloudtrail.*, azact.*, l208.*). The L1-03 lab has no tenant, so that is what you can test.
+  With a real tenant and the Wazuh modules:
+    - office365 module (Management Activity API) : events carry integration=office365 and fields office365.*.
+      Built-in parent 91531 ("Office 365: $(office365.Workload) $(office365.Operation) operation", seen in a Wazuh
+      community thread, not in the official docs). Re-point the UAL rules with <if_sid>91531</if_sid> and
+      office365.Operation / office365.Parameters... and RE-TEST: how the decoder exposes the Parameters ARRAY to
+      <field> was not verified for this chapter (section 10.4). This is why the replay flattens arrays.
+    - ms-graph module (auditLogs/signIns) : built-in parent 99500 catches every ms-graph event (third-party report
+      for 4.14.7; the stock ruleset has no sign-in specific child). Field prefix ms-graph.* - verify with logtest.
+    - aws-s3 wodle (CloudTrail) and azure-logs wodle : built-in AWS / Azure parents. Same re-pointing.
+  Always prove a re-pointed rule with wazuh-logtest on a real record before you trust silence.
+
+  Install on the Wazuh manager (10.10.10.50), root:
+    mkdir -p /var/ossec/etc/lists/l208
+    printf '64500:hosting-doc\n64501:hosting-doc\n64502:hosting-doc\n' > /var/ossec/etc/lists/l208/l208-hosting-asn
+    printf '203.0.113.77:INC-2027-007\n198.51.100.23:INC-2027-007\n' > /var/ossec/etc/lists/l208/l208-ioc-ip
+    touch /var/ossec/etc/lists/l208/l208-contained-users
+    chown -R wazuh:wazuh /var/ossec/etc/lists/l208
+    # inside the EXISTING <ruleset> block of /var/ossec/etc/ossec.conf (same method as L1-06 and L2-01):
+    #   <list>etc/lists/l208/l208-hosting-asn</list>
+    #   <list>etc/lists/l208/l208-ioc-ip</list>
+    #   <list>etc/lists/l208/l208-contained-users</list>
+    cp L2-08-wazuh-rules.xml /var/ossec/etc/rules/
+    chown wazuh:wazuh /var/ossec/etc/rules/L2-08-wazuh-rules.xml && chmod 660 /var/ossec/etc/rules/L2-08-wazuh-rules.xml
+    /var/ossec/bin/wazuh-analysisd -t && systemctl restart wazuh-manager
+  List formats (key:value, keys exact and case-sensitive):
+    l208-hosting-asn      64501:hosting-doc        (ASN as digits; the replay writes the ASN as a string)
+    l208-ioc-ip           198.51.100.23:INC-2027-007   (address_match_key also accepts CIDR keys like 203.0.113.0/24)
+    l208-contained-users  n.jafari@corp.example:INC-2027-007   (lower case: the replay lower-cases l208.user)
+  After every list change: systemctl restart wazuh-manager (4.x compiles lists at analysisd start).
+
+  Precedence (L1-02 section 2.6): one event gets ONE final rule. Among children of the same parent the rule that
+  appears FIRST in this file wins, so the more severe siblings are written first. Consequence: a forwarding rule with
+  a meaningless name alerts as 102810 (forward), not 102815 (name). The hunt script (L2-08-cloud-hunt.py) scores all
+  properties together; use it for the investigation, and these rules for the alert.
+
+  Built against the Wazuh 4.14.11 ruleset syntax (pcre2 type, negate, list lookups, frequency / if_matched_sid as in
+  BASE-03 and BASE-04). Tested with the logtest mode of L2-08-replay-to-wazuh.py: NOT executed in the writing
+  environment - run it before you trust the rules (chapter section 3.10).
+
+  ATT&CK version for <mitre> IDs: v20.1. TA0005 = Stealth, TA0112 = Defense Impairment.
+  T1685 = Disable or Modify Tools (v19+; a v20 source says its sub-techniques include cloud log tampering, sub-technique
+  ID not confirmed for this chapter; pre-v19 rules use T1562.008).
+-->
+
+<group name="local,l208,cloud,">
+
+  <!-- ===================================================== parents (level 2: archived, not alerted) -->
+
+  <rule id="102800" level="2">
+    <decoded_as>json</decoded_as>
+    <field name="integration">^l208-replay$</field>
+    <field name="l208.source">^signIns$</field>
+    <description>L2-08: Entra sign-in $(signin.userPrincipalName) from $(signin.ipAddress) result $(signin.status.errorCode)</description>
+    <group>l208_signin,</group>
+  </rule>
+
+  <rule id="102801" level="2">
+    <decoded_as>json</decoded_as>
+    <field name="integration">^l208-replay$</field>
+    <field name="l208.source">^ual$</field>
+    <description>L2-08: M365 UAL $(ual.Workload) $(ual.Operation) by $(ual.UserId)</description>
+    <group>l208_ual,</group>
+  </rule>
+
+  <rule id="102802" level="2">
+    <decoded_as>json</decoded_as>
+    <field name="integration">^l208-replay$</field>
+    <field name="l208.source">^directoryAudits$</field>
+    <description>L2-08: Entra audit "$(audit.activityDisplayName)" by $(l208.user)</description>
+    <group>l208_audit,</group>
+  </rule>
+
+  <rule id="102803" level="2">
+    <decoded_as>json</decoded_as>
+    <field name="integration">^l208-replay$</field>
+    <field name="l208.source">^cloudtrail$</field>
+    <description>L2-08: CloudTrail $(cloudtrail.eventSource) $(cloudtrail.eventName) by $(l208.user)</description>
+    <group>l208_aws,</group>
+  </rule>
+
+  <rule id="102804" level="2">
+    <decoded_as>json</decoded_as>
+    <field name="integration">^l208-replay$</field>
+    <field name="l208.source">^azureActivity$</field>
+    <description>L2-08: Azure Activity $(azact.operationName.value) by $(azact.caller)</description>
+    <group>l208_azure,</group>
+  </rule>
+
+  <!-- ===================================================== containment checks (written first: highest precedence) -->
+
+  <!-- A contained user signed in successfully. Containment failed, was reverted, or the list is stale. -->
+  <rule id="102826" level="14">
+    <if_sid>102800</if_sid>
+    <field name="signin.status.errorCode">^0$</field>
+    <list field="l208.user" lookup="match_key">etc/lists/l208/l208-contained-users</list>
+    <description>L2-08: CONTAINED user $(l208.user) signed in successfully from $(signin.ipAddress) ($(signin.location.countryOrRegion)) app $(signin.appDisplayName)</description>
+    <group>containment_check,</group>
+    <mitre>
+      <id>T1078.004</id>
+    </mitre>
+  </rule>
+
+  <!-- Someone still tries the contained user. Expected codes after containment: 50057 (disabled), 50126 (old
+       password), 50173 (revoked grant; code from memory, verify). Containment holds; the actor is still active. -->
+  <rule id="102827" level="8">
+    <if_sid>102800</if_sid>
+    <field name="signin.status.errorCode" negate="yes">^0$</field>
+    <list field="l208.user" lookup="match_key">etc/lists/l208/l208-contained-users</list>
+    <description>L2-08: sign-in attempt for CONTAINED user $(l208.user) from $(signin.ipAddress), error $(signin.status.errorCode)</description>
+    <group>containment_check,</group>
+    <mitre>
+      <id>T1078.004</id>
+    </mitre>
+  </rule>
+
+  <!-- ===================================================== sign-ins -->
+
+  <!-- Token / session replay pattern: success where MFA was "satisfied by claim in the token", from a hosting ASN.
+       The first factor and MFA were satisfied earlier, somewhere else; the session artefact travelled. -->
+  <rule id="102823" level="12">
+    <if_sid>102800</if_sid>
+    <field name="signin.status.errorCode">^0$</field>
+    <field name="signin.authDetails">satisfied by claim in the token</field>
+    <list field="signin.autonomousSystemNumber" lookup="match_key">etc/lists/l208/l208-hosting-asn</list>
+    <description>L2-08: possible session cookie / token replay for $(signin.userPrincipalName) from hosting AS$(signin.autonomousSystemNumber) $(signin.ipAddress), session $(signin.sessionId)</description>
+    <group>token_theft,</group>
+    <mitre>
+      <id>T1550.004</id>
+      <id>T1539</id>
+    </mitre>
+  </rule>
+
+  <!-- Successful sign-in from an ASN on the hosting list. Not proof: VPN products and some SaaS integrations live
+       in hosting ASNs. The list is the tuning point. -->
+  <rule id="102822" level="10">
+    <if_sid>102800</if_sid>
+    <field name="signin.status.errorCode">^0$</field>
+    <list field="signin.autonomousSystemNumber" lookup="match_key">etc/lists/l208/l208-hosting-asn</list>
+    <description>L2-08: successful sign-in for $(signin.userPrincipalName) from hosting AS$(signin.autonomousSystemNumber) $(signin.ipAddress) $(signin.location.city) $(signin.location.countryOrRegion), interactive $(signin.isInteractive)</description>
+    <group>suspicious_signin,</group>
+    <mitre>
+      <id>T1078.004</id>
+    </mitre>
+  </rule>
+
+  <!-- Device code flow. Rare for normal users; the base of device code phishing. -->
+  <rule id="102824" level="8">
+    <if_sid>102800</if_sid>
+    <field name="signin.authenticationProtocol">^deviceCode$</field>
+    <description>L2-08: device code authentication for $(signin.userPrincipalName) to $(signin.appDisplayName) from $(signin.ipAddress), result $(signin.status.errorCode)</description>
+    <group>token_theft,</group>
+    <mitre>
+      <id>T1528</id>
+    </mitre>
+  </rule>
+
+  <!-- Entra ID Protection rated the sign-in high risk and it still succeeded. P2 tenants only: P1 returns "hidden". -->
+  <rule id="102825" level="10">
+    <if_sid>102800</if_sid>
+    <field name="signin.status.errorCode">^0$</field>
+    <field name="signin.riskLevelDuringSignIn">^high$</field>
+    <description>L2-08: successful HIGH-risk sign-in for $(signin.userPrincipalName) from $(signin.ipAddress)</description>
+    <group>suspicious_signin,</group>
+    <mitre>
+      <id>T1078.004</id>
+    </mitre>
+  </rule>
+
+  <!-- MFA not completed (500121): denied, ignored or timed out. Alone it is noise (users miss prompts). -->
+  <rule id="102820" level="5">
+    <if_sid>102800</if_sid>
+    <field name="signin.status.errorCode">^500121$</field>
+    <description>L2-08: MFA not completed for $(signin.userPrincipalName) from $(signin.ipAddress): $(signin.authDetails)</description>
+    <group>mfa,</group>
+    <mitre>
+      <id>T1621</id>
+    </mitre>
+  </rule>
+
+  <!-- MFA fatigue: 5 x 500121 for one user in 15 minutes. Password is usually already known (check authDetails). -->
+  <rule id="102821" level="10" frequency="5" timeframe="900">
+    <if_matched_sid>102820</if_matched_sid>
+    <same_field>signin.userPrincipalName</same_field>
+    <description>L2-08: possible MFA fatigue against $(signin.userPrincipalName): 5+ MFA prompts not completed in 15 min, last from $(signin.ipAddress)</description>
+    <group>mfa,mfa_fatigue,</group>
+    <mitre>
+      <id>T1621</id>
+    </mitre>
+  </rule>
+
+  <!-- ===================================================== UAL : inbox rules and forwarding -->
+
+  <!-- External address in ForwardTo. The look-ahead excludes the org domains only when the domain ends there, so
+       corp.example.evil.example is still external. Edit the domain list for a client. -->
+  <rule id="102810" level="12">
+    <if_sid>102801</if_sid>
+    <field name="ual.Operation">^(New-InboxRule|Set-InboxRule)$</field>
+    <field name="ual.params.ForwardTo" type="pcre2">(?i)@(?!(?:corp\.example|corpexample\.onmicrosoft\.com)(?:[;,&gt;"\s\]]|$))[a-z0-9.-]+</field>
+    <description>L2-08: inbox rule "$(ual.params.Name)" FORWARDS mail of $(ual.UserId) to external $(ual.params.ForwardTo) (from $(l208.ip))</description>
+    <group>bec,inbox_rule,</group>
+    <mitre>
+      <id>T1114.003</id>
+    </mitre>
+  </rule>
+
+  <rule id="102811" level="12">
+    <if_sid>102801</if_sid>
+    <field name="ual.Operation">^(New-InboxRule|Set-InboxRule)$</field>
+    <field name="ual.params.RedirectTo" type="pcre2">(?i)@(?!(?:corp\.example|corpexample\.onmicrosoft\.com)(?:[;,&gt;"\s\]]|$))[a-z0-9.-]+</field>
+    <description>L2-08: inbox rule "$(ual.params.Name)" REDIRECTS mail of $(ual.UserId) to external $(ual.params.RedirectTo) (from $(l208.ip))</description>
+    <group>bec,inbox_rule,</group>
+    <mitre>
+      <id>T1114.003</id>
+    </mitre>
+  </rule>
+
+  <rule id="102812" level="12">
+    <if_sid>102801</if_sid>
+    <field name="ual.Operation">^(New-InboxRule|Set-InboxRule)$</field>
+    <field name="ual.params.ForwardAsAttachmentTo" type="pcre2">(?i)@(?!(?:corp\.example|corpexample\.onmicrosoft\.com)(?:[;,&gt;"\s\]]|$))[a-z0-9.-]+</field>
+    <description>L2-08: inbox rule "$(ual.params.Name)" forwards mail of $(ual.UserId) AS ATTACHMENT to external $(ual.params.ForwardAsAttachmentTo)</description>
+    <group>bec,inbox_rule,</group>
+    <mitre>
+      <id>T1114.003</id>
+    </mitre>
+  </rule>
+
+  <!-- Mailbox-level forwarding to an external address (admin or the user via OWA settings). -->
+  <rule id="102817" level="12">
+    <if_sid>102801</if_sid>
+    <field name="ual.Operation">^Set-Mailbox$</field>
+    <field name="ual.params.ForwardingSmtpAddress" type="pcre2">(?i)@(?!(?:corp\.example|corpexample\.onmicrosoft\.com)(?:[;,&gt;"\s\]]|$))[a-z0-9.-]+</field>
+    <description>L2-08: mailbox $(ual.ObjectId) forwarding set to EXTERNAL $(ual.params.ForwardingSmtpAddress) by $(ual.UserId)</description>
+    <group>bec,mailbox_forwarding,</group>
+    <mitre>
+      <id>T1114.003</id>
+    </mitre>
+  </rule>
+
+  <!-- Hiding rules: delete, or move to a folder nobody looks at. -->
+  <rule id="102813" level="10">
+    <if_sid>102801</if_sid>
+    <field name="ual.Operation">^(New-InboxRule|Set-InboxRule)$</field>
+    <field name="ual.params.DeleteMessage" type="pcre2">(?i)^true$</field>
+    <description>L2-08: inbox rule "$(ual.params.Name)" in $(ual.UserId) DELETES matching mail (from $(l208.ip))</description>
+    <group>bec,inbox_rule,</group>
+    <mitre>
+      <id>T1564.008</id>
+    </mitre>
+  </rule>
+
+  <rule id="102814" level="10">
+    <if_sid>102801</if_sid>
+    <field name="ual.Operation">^(New-InboxRule|Set-InboxRule)$</field>
+    <field name="ual.params.MoveToFolder" type="pcre2">(?i)^\\?(RSS Feeds|RSS Subscriptions|Conversation History|Archive|Junk Email|Deleted Items|Notes)$</field>
+    <description>L2-08: inbox rule "$(ual.params.Name)" in $(ual.UserId) moves mail to "$(ual.params.MoveToFolder)" (from $(l208.ip))</description>
+    <group>bec,inbox_rule,</group>
+    <mitre>
+      <id>T1564.008</id>
+    </mitre>
+  </rule>
+
+  <!-- Outlook desktop rules arrive as UpdateInboxRules with a different shape (OperationProperties). -->
+  <rule id="102816" level="10">
+    <if_sid>102801</if_sid>
+    <field name="ual.Operation">^UpdateInboxRules$</field>
+    <field name="ual.params.RuleActions" type="pcre2">(?i)(Forward|Redirect|Delete)</field>
+    <description>L2-08: Outlook client rule "$(ual.params.RuleName)" in $(ual.UserId) forwards, redirects or deletes: $(ual.params.RuleActions)</description>
+    <group>bec,inbox_rule,</group>
+    <mitre>
+      <id>T1114.003</id>
+      <id>T1564.008</id>
+    </mitre>
+  </rule>
+
+  <!-- Meaningless rule name (".", "..", "...", "a"): a classic BEC habit. Loses to 102810-102814 by precedence. -->
+  <rule id="102815" level="8">
+    <if_sid>102801</if_sid>
+    <field name="ual.Operation">^(New-InboxRule|Set-InboxRule)$</field>
+    <field name="ual.params.Name" type="pcre2">^(?:[^A-Za-z0-9]+|.{1,2})$</field>
+    <description>L2-08: inbox rule with meaningless name "$(ual.params.Name)" created in $(ual.UserId) from $(l208.ip)</description>
+    <group>bec,inbox_rule,</group>
+    <mitre>
+      <id>T1564.008</id>
+    </mitre>
+  </rule>
+
+  <!-- Internal mailbox forwarding: usually a leaver or delegation change. Keep it visible for audit, low level. -->
+  <rule id="102818" level="5">
+    <if_sid>102801</if_sid>
+    <field name="ual.Operation">^Set-Mailbox$</field>
+    <field name="ual.params.ForwardingSmtpAddress" type="pcre2">\S</field>
+    <description>L2-08: mailbox $(ual.ObjectId) forwarding set to $(ual.params.ForwardingSmtpAddress) by $(ual.UserId) (internal; confirm change ticket)</description>
+    <group>mailbox_forwarding,</group>
+  </rule>
+
+  <!-- Transport (mail flow) rules: organisation-wide. Only admins can do this, so an alert here means an admin
+       account or role is involved. -->
+  <rule id="102845" level="12">
+    <if_sid>102801</if_sid>
+    <field name="ual.Operation">^(New-TransportRule|Set-TransportRule)$</field>
+    <field name="ual.params.BlindCopyTo" type="pcre2">\S</field>
+    <description>L2-08: transport rule "$(ual.params.Name)" BCCs mail to $(ual.params.BlindCopyTo), by $(ual.UserId)</description>
+    <group>bec,transport_rule,</group>
+    <mitre>
+      <id>T1114.003</id>
+    </mitre>
+  </rule>
+
+  <rule id="102846" level="12">
+    <if_sid>102801</if_sid>
+    <field name="ual.Operation">^(New-TransportRule|Set-TransportRule)$</field>
+    <field name="ual.params.RedirectMessageTo" type="pcre2">\S</field>
+    <description>L2-08: transport rule "$(ual.params.Name)" REDIRECTS mail to $(ual.params.RedirectMessageTo), by $(ual.UserId)</description>
+    <group>bec,transport_rule,</group>
+    <mitre>
+      <id>T1114.003</id>
+    </mitre>
+  </rule>
+
+  <!-- Bulk mail access in one aggregated MailItemsAccessed record (100 or more items). Threshold is a starting
+       point: sync clients on a new device produce large Sync records legitimately. -->
+  <rule id="102847" level="6">
+    <if_sid>102801</if_sid>
+    <field name="ual.Operation">^MailItemsAccessed$</field>
+    <field name="ual.OperationCount" type="pcre2">^\d{3,}$</field>
+    <description>L2-08: $(ual.OperationCount) mail items accessed in $(ual.MailboxOwnerUPN) from $(ual.ClientIPAddress) ($(ual.ClientInfoString))</description>
+    <group>mail_access,</group>
+    <mitre>
+      <id>T1114.002</id>
+    </mitre>
+  </rule>
+
+  <!-- ===================================================== Entra audit -->
+
+  <rule id="102830" level="8">
+    <if_sid>102802</if_sid>
+    <field name="audit.activityDisplayName">^Consent to application$</field>
+    <description>L2-08: $(l208.user) consented to app "$(audit.target.displayName)" (admin consent: $(audit.modified.ConsentContext_IsAdminConsent))</description>
+    <group>oauth,</group>
+    <mitre>
+      <id>T1528</id>
+    </mitre>
+  </rule>
+
+  <!-- Consent that includes mailbox or tenant-wide file scopes: the app can read mail without the user, and with
+       offline_access it keeps a refresh token that survives a password reset. -->
+  <rule id="102831" level="12">
+    <if_sid>102830</if_sid>
+    <field name="audit.modified.ConsentAction_Permissions" type="pcre2">(?i)\b(Mail\.(Read|ReadWrite|Send)|MailboxSettings\.ReadWrite|Files\.(Read|ReadWrite)\.All|Sites\.(Read|ReadWrite)\.All|full_access_as_user|EWS\.AccessAsUser\.All)\b</field>
+    <description>L2-08: RISKY consent by $(l208.user) to "$(audit.target.displayName)": $(audit.modified.ConsentAction_Permissions)</description>
+    <group>oauth,illicit_consent,</group>
+    <mitre>
+      <id>T1528</id>
+      <id>T1550.001</id>
+    </mitre>
+  </rule>
+
+  <rule id="102832" level="10">
+    <if_sid>102802</if_sid>
+    <field name="audit.activityDisplayName" type="pcre2">^(Add service principal credentials|Update application . Certificates and secrets management)$</field>
+    <description>L2-08: new credential on app/service principal "$(audit.target.displayName)" by $(l208.user)</description>
+    <group>oauth,</group>
+    <mitre>
+      <id>T1098.001</id>
+    </mitre>
+  </rule>
+
+  <rule id="102833" level="8">
+    <if_sid>102802</if_sid>
+    <field name="audit.activityDisplayName">^User registered security info$</field>
+    <description>L2-08: $(l208.user) registered a new MFA method from $(l208.ip): $(audit.resultReason). Compare with recent sign-ins from that IP</description>
+    <group>mfa,</group>
+    <mitre>
+      <id>T1098.005</id>
+    </mitre>
+  </rule>
+
+  <rule id="102834" level="10">
+    <if_sid>102802</if_sid>
+    <field name="audit.activityDisplayName">^Suspicious activity reported$</field>
+    <description>L2-08: $(l208.user) REPORTED an MFA prompt as suspicious (from $(l208.ip)). Password is probably compromised</description>
+    <group>mfa,mfa_fatigue,</group>
+    <mitre>
+      <id>T1621</id>
+    </mitre>
+  </rule>
+
+  <!-- ===================================================== AWS CloudTrail -->
+
+  <rule id="102860" level="12">
+    <if_sid>102803</if_sid>
+    <field name="cloudtrail.eventName">^(StopLogging|DeleteTrail|UpdateTrail|PutEventSelectors)$</field>
+    <description>L2-08: CloudTrail logging changed: $(cloudtrail.eventName) on $(cloudtrail.requestParameters.name) by $(l208.user) from $(l208.ip)</description>
+    <group>defense_impairment,</group>
+    <mitre>
+      <id>T1685</id>
+    </mitre>
+  </rule>
+
+  <rule id="102861" level="10">
+    <if_sid>102803</if_sid>
+    <field name="cloudtrail.eventName">^ConsoleLogin$</field>
+    <field name="cloudtrail.responseElements.ConsoleLogin">^Success$</field>
+    <field name="cloudtrail.additionalEventData.MFAUsed">^No$</field>
+    <description>L2-08: AWS console login WITHOUT MFA by $(l208.user) from $(l208.ip)</description>
+    <group>suspicious_signin,</group>
+    <mitre>
+      <id>T1078.004</id>
+    </mitre>
+  </rule>
+
+  <rule id="102862" level="10">
+    <if_sid>102803</if_sid>
+    <field name="cloudtrail.eventName">^CreateAccessKey$</field>
+    <description>L2-08: new IAM access key for $(cloudtrail.requestParameters.userName) created by $(l208.user) from $(l208.ip)</description>
+    <group>persistence,</group>
+    <mitre>
+      <id>T1098.001</id>
+    </mitre>
+  </rule>
+
+  <!-- ===================================================== Azure Activity log -->
+
+  <rule id="102866" level="12">
+    <if_sid>102804</if_sid>
+    <field name="azact.operationName.value" type="pcre2">(?i)^Microsoft\.Compute/virtualMachines/runCommand/action$</field>
+    <description>L2-08: Run Command on $(azact.resourceId) by $(azact.caller) from $(l208.ip): code execution from the control plane</description>
+    <group>execution,</group>
+    <mitre>
+      <id>T1651</id>
+    </mitre>
+  </rule>
+
+  <rule id="102867" level="12">
+    <if_sid>102804</if_sid>
+    <field name="azact.operationName.value" type="pcre2">(?i)^microsoft\.insights/diagnosticSettings/delete$</field>
+    <description>L2-08: diagnostic setting deleted ($(azact.resourceId)) by $(azact.caller) from $(l208.ip): logs may stop reaching the SIEM</description>
+    <group>defense_impairment,</group>
+    <mitre>
+      <id>T1685</id>
+    </mitre>
+  </rule>
+
+  <rule id="102865" level="10">
+    <if_sid>102804</if_sid>
+    <field name="azact.operationName.value" type="pcre2">(?i)^Microsoft\.Authorization/roleAssignments/write$</field>
+    <description>L2-08: Azure role assignment created by $(azact.caller) from $(l208.ip) at $(azact.authorization.scope)</description>
+    <group>persistence,</group>
+    <mitre>
+      <id>T1098.003</id>
+    </mitre>
+  </rule>
+
+  <!-- ===================================================== IOC IP across every cloud source (scoping) -->
+
+  <!-- Last on purpose: specific rules above win; this one catches every other event from a known incident IP,
+       for ANY user. That is how you find the second victim. -->
+  <rule id="102840" level="12">
+    <if_sid>102800, 102801, 102802, 102803, 102804</if_sid>
+    <list field="l208.ip" lookup="address_match_key">etc/lists/l208/l208-ioc-ip</list>
+    <description>L2-08: cloud event from incident IOC IP $(l208.ip): $(l208.source) user $(l208.user)</description>
+    <group>ioc_match,</group>
+  </rule>
+
+</group>
