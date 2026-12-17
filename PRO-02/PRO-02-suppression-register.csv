@@ -1,0 +1,8 @@
+id,type,object,chapter,what_it_silences,change_ref,owner,expiry_or_review,state_on_2028-01-24,client_decision,decision_date,new_review_date
+SUP-01,wazuh-rule,101800,L1-08,scheduled backup job noise on SRV-LNX01,CHG-2026-045,h.ahmadi,2027-03-18,EXPIRED 312 days,remove (job retired),2028-01-25,-
+SUP-02,wazuh-rule,103250,L3-02,narrow suppression from the L3-02 lifecycle exercise,CHG-2027-026,b.tehrani,2027-07-14,REVIEW OVERDUE 194 days,renew after backtest,2028-01-25,2028-07-26
+SUP-03,suricata-suppress,1130023,L1-05,suppress entry in threshold.conf,not recorded,b.tehrani,2027-03-13,EXPIRED 317 days,remove,2028-01-25,-
+SUP-04,suricata-threshold,1130020,L1-05,threshold entry in threshold.conf,not recorded,b.tehrani,2027-01-13,EXPIRED 376 days,renew (still valid),2028-01-25,2028-07-26
+SUP-05,allowlist,198.51.100.23/32,L1-06,allowlisted source address,not recorded,h.ahmadi,2027-03-16,REVIEW OVERDUE 314 days,remove (no owner found),2028-01-25,-
+SUP-06,wazuh-rule,109210,PRO-02,Velociraptor encoded PowerShell under 101705,CR-CORP-2028-01-02,b.tehrani,2028-07-26,NEW,approved,2028-01-25,2028-07-26
+SUP-07,wazuh-rule,109213,PRO-02,Defender MpKsl driver service under 101724,CR-CORP-2028-01-02,b.tehrani,2028-07-26,NEW,approved,2028-01-25,2028-07-26

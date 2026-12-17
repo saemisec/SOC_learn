@@ -1,0 +1,18 @@
+<!--
+  PRO-02 : Capstone engagement - agent.conf addition (compensating control for rule 109210)
+
+  Where   : Wazuh manager 10.10.10.50, file /var/ossec/etc/shared/default/agent.conf (centralized configuration).
+            Add the block below next to the existing Windows blocks from L1-03. Do not replace them.
+  Check   : /var/ossec/bin/verify-agent-conf        (must print no error)
+  Confirm : on WS01, after the agent pulls the config (a few minutes):
+            Select-String -Path "C:\Program Files (x86)\ossec-agent\shared\agent.conf" -Pattern "Velociraptor"
+            Then run the planned test in the chapter (section 3, phase P2) and look for rule 109211.
+  Note    : realtime FIM on single files works by watching the parent directory. If realtime does not fire
+            in your version, use whodata="yes" (needs the audit policy from L1-03) or accept the scan interval.
+  NOT TESTED by the author.
+-->
+<agent_config os="Windows">
+  <syscheck>
+    <directories check_all="yes" realtime="yes" report_changes="no">C:\Program Files\Velociraptor</directories>
+  </syscheck>
+</agent_config>

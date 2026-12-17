@@ -1,0 +1,29 @@
+hostname,datatype,query,required,question
+DC01,security,agent.name:{host} AND data.win.system.channel:Security,yes,who logged on and what changed in AD
+DC01,kerberos-4769,agent.name:{host} AND data.win.system.eventID:4769,yes,which service tickets were requested and from where
+DC01,dir-changes-5136,agent.name:{host} AND data.win.system.eventID:5136,no,which AD object or ACL was changed
+DC01,sysmon-process,agent.name:{host} AND data.win.system.providerName:Microsoft-Windows-Sysmon AND data.win.system.eventID:1,yes,what ran and who started it
+DC01,4688-cmdline,agent.name:{host} AND data.win.system.eventID:4688 AND _exists_:data.win.eventdata.commandLine,yes,what ran if Sysmon is stopped
+DC01,powershell-4104,agent.name:{host} AND data.win.system.providerName:Microsoft-Windows-PowerShell AND data.win.system.eventID:4104,yes,what a script really did
+DC01,service-7045,agent.name:{host} AND data.win.system.eventID:7045,no,which service was installed
+EX01,security,agent.name:{host} AND data.win.system.channel:Security,yes,who logged on to the mail server
+EX01,sysmon-process,agent.name:{host} AND data.win.system.providerName:Microsoft-Windows-Sysmon AND data.win.system.eventID:1,yes,what ran on the mail server
+EX01,4688-cmdline,agent.name:{host} AND data.win.system.eventID:4688 AND _exists_:data.win.eventdata.commandLine,yes,what ran if Sysmon is stopped
+EX01,powershell-4104,agent.name:{host} AND data.win.system.providerName:Microsoft-Windows-PowerShell AND data.win.system.eventID:4104,yes,what a script really did
+WS01,security,agent.name:{host} AND data.win.system.channel:Security,yes,who logged on
+WS01,sysmon-process,agent.name:{host} AND data.win.system.providerName:Microsoft-Windows-Sysmon AND data.win.system.eventID:1,yes,what ran and who started it
+WS01,sysmon-network,agent.name:{host} AND data.win.system.providerName:Microsoft-Windows-Sysmon AND data.win.system.eventID:3,yes,which process talked to which address
+WS01,4688-cmdline,agent.name:{host} AND data.win.system.eventID:4688 AND _exists_:data.win.eventdata.commandLine,yes,what ran if Sysmon is stopped
+WS01,powershell-4104,agent.name:{host} AND data.win.system.providerName:Microsoft-Windows-PowerShell AND data.win.system.eventID:4104,yes,what a script really did
+WS01,task-4698,agent.name:{host} AND data.win.system.eventID:4698,no,which scheduled task was created
+WS02,security,agent.name:{host} AND data.win.system.channel:Security,yes,who logged on
+WS02,sysmon-process,agent.name:{host} AND data.win.system.providerName:Microsoft-Windows-Sysmon AND data.win.system.eventID:1,yes,what ran and who started it
+WS02,sysmon-network,agent.name:{host} AND data.win.system.providerName:Microsoft-Windows-Sysmon AND data.win.system.eventID:3,yes,which process talked to which address
+WS02,4688-cmdline,agent.name:{host} AND data.win.system.eventID:4688 AND _exists_:data.win.eventdata.commandLine,yes,what ran if Sysmon is stopped
+WS02,powershell-4104,agent.name:{host} AND data.win.system.providerName:Microsoft-Windows-PowerShell AND data.win.system.eventID:4104,yes,what a script really did
+WS02,task-4698,agent.name:{host} AND data.win.system.eventID:4698,no,which scheduled task was created
+SRV-LNX01,ssh-auth,agent.name:{host} AND rule.groups:sshd,yes,who logged on over SSH
+SRV-LNX01,auditd,agent.name:{host} AND rule.groups:audit,yes,which command ran with which auid
+SRV-LNX01,fim,agent.name:{host} AND rule.groups:syscheck,no,which watched file changed
+FW01,filterlog,location:10.10.10.2,yes,what the edge firewall blocked or passed
+MikroTik,router-syslog,location:10.10.10.1,yes,what crossed between the LAN and the attacker segment and who logged on to the router

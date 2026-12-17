@@ -1,0 +1,127 @@
+<!--
+  PRO-02 : Capstone engagement - Wazuh rules (rule ID range 109200-109299)
+
+  Target   : Wazuh 4.14.11 manager (10.10.10.50), Windows agents with Sysmon 15.21 (config from L1-03).
+  Install  : through the detections repository from L3-02, never by hand on a client manager.
+             1) add this file as rules/pro02_rules.xml on a branch of /srv/git/detections.git
+             2) L3-02-ci.sh runs wazuh-logtest tests and the backtest
+             3) merge request, approval by the client owner (change request CR-CORP-2028-01-02)
+             4) deploy user detdeploy copies it to /var/ossec/etc/rules/ and restarts wazuh-manager
+             Lab shortcut (lab only): copy to /var/ossec/etc/rules/pro02_rules.xml, owner wazuh:wazuh, mode 660,
+             then: /var/ossec/bin/wazuh-logtest  (paste a sample)  and  systemctl restart wazuh-manager
+  Confirm  : grep -c "109210" /var/ossec/logs/ossec.log  -> no "Invalid" or "duplicate" lines for this file,
+             then run the matching stage of PRO-02-Invoke-IncidentSimulation.ps1 and look for the rule ID.
+
+  Parents used (all from earlier chapters or the built-in ruleset; check they exist before loading):
+    61603, 61618 : built-in Sysmon event 1 base rules (same parents as L1-07 rule 101705)
+    100100       : BASE-01 Sysmon event 1 rule. If your lab did not load BASE-01, remove it from if_sid
+                   (same note as in the L3-02 rule file). An unknown if_sid stops the manager from loading rules.
+    101705       : L1-07 encoded PowerShell (level 10)
+    101724       : L1-07 event 4697 service installed (level 8)
+    550, 554     : built-in FIM "checksum changed" and "file added"
+
+  Shadowing : 109210 and 109213 are CHILD rules. They do not change the parent rule.
+              A child rule wins only when its extra conditions match. Everything else still fires the parent.
+              This is the "narrow suppression" pattern of L3-02: level 3, group l302_suppressed, never level 0.
+              Level 3 keeps the event in wazuh-alerts-* (log_alert_level is 3), so the suppression can be audited.
+  Queue     : the Tier 1 queue is  rule.level >= 7 AND NOT rule.groups:l302_suppressed  (L3-02).
+
+  NOT TESTED : written for this chapter, not executed by the author. Run wazuh-logtest on every rule
+               with your own samples before deploying. Field names follow the Wazuh Windows eventchannel
+               decoder (win.eventdata.*). The Velociraptor command-line shape in 109210 is an ASSUMPTION
+               (see chapter section 10.4): replace the pattern with what your own archives show.
+
+  ATT&CK v20.1 : T1048.003 Exfiltration Over Alternative Protocol: Exfiltration Over Unencrypted Non-C2 Protocol
+                 T1105 Ingress Tool Transfer is NOT claimed: these rules look at uploads only.
+-->
+<group name="pro02,pro02_engagement,">
+
+  <!-- 109200 : engagement marker in a process command line.
+       "Label, don't silence" (PRO-01 deconfliction): the marker never lowers another rule.
+       It only adds one extra level-3 alert that the analyst can use to tie activity to the engagement.
+       Marker format: PRO02-SIM-<engagement>-<stage>-<UTC>  or  PRO02-ENG-<engagement>-<host>-<UTC>
+       Sibling warning: this rule shares parents with detection rules (101705, 103133, 109220 ...).
+       One event fires ONE rule. The author's understanding is that Wazuh tries higher-level siblings first,
+       so a level-3 marker rule cannot take an event away from a level-10 detection. This ordering was NOT
+       checked against the documentation or by test. Before deploying, feed wazuh-logtest one sample that
+       matches both this rule and a detection rule, and confirm the detection rule wins. If it does not,
+       do not load 109200: search the marker in the archives instead. -->
+  <rule id="109200" level="3">
+    <if_sid>61603, 61618, 100100</if_sid>
+    <field name="win.eventdata.commandLine" type="pcre2">PRO02-(?:SIM|ENG)-[A-Za-z0-9-]+-\d{8}T\d{6}Z</field>
+    <description>PRO-02 engagement marker in command line on $(win.system.computer) : $(win.eventdata.commandLine)</description>
+    <options>no_full_log</options>
+    <group>pro02_marker,</group>
+  </rule>
+
+  <!-- 109210 : tuning case T-1. Velociraptor client (L3-04) starts PowerShell with an encoded command
+       when a hunt runs a PowerShell artifact. Parent 101705 fired 1,932 times in the baseline week.
+       Narrow on ALL of: exact parent image, SYSTEM, and the command-line shape.
+       Do NOT narrow on agent name or IP. Do NOT drop the "user" condition.
+       Compensating control: rule 109211 (FIM on the Velociraptor binary and client config).
+       Review date: 2028-07-26. Owner: b.tehrani. Change: CR-CORP-2028-01-02. -->
+  <rule id="109210" level="3">
+    <if_sid>101705</if_sid>
+    <field name="win.eventdata.parentImage" type="pcre2">(?i)^C:\\Program Files\\Velociraptor\\Velociraptor\.exe$</field>
+    <field name="win.eventdata.user" type="pcre2">(?i)^NT AUTHORITY\\SYSTEM$</field>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)-ExecutionPolicy\s+Unrestricted\s+-encodedCommand\s</field>
+    <description>PRO-02 T-1 suppressed: encoded PowerShell started by the Velociraptor client on $(win.system.computer)</description>
+    <options>no_full_log</options>
+    <group>l302_suppressed,pro02_tuned,</group>
+  </rule>
+
+  <!-- 109211 : compensating control for 109210. If someone replaces the Velociraptor binary or the client
+       config, the suppression above becomes a hiding place. FIM must watch both files in realtime
+       (see PRO-02-agent-conf-additions.xml). A planned upgrade fires this rule once per host: expected,
+       and it must be matched to a change request. -->
+  <rule id="109211" level="12">
+    <if_sid>550, 554</if_sid>
+    <field name="file" type="pcre2">(?i)^c:\\program files\\velociraptor\\(?:velociraptor\.exe|client\.config\.yaml)$</field>
+    <description>PRO-02 Velociraptor client binary or config changed on $(agent.name) : $(file) - check for a change request</description>
+    <mitre>
+      <id>T1036.005</id>
+    </mitre>
+    <group>pro02_compensating,</group>
+  </rule>
+
+  <!-- 109213 : tuning case T-2. Microsoft Defender installs a short-lived kernel driver service
+       MpKsl<8 hex> on every definition update. Event 4697, parent 101724 (level 8), 868 alerts in the baseline.
+       Narrow on BOTH the service name shape and the full path of the driver file.
+       The path condition matters: a name alone is trivial to imitate. -->
+  <rule id="109213" level="3">
+    <if_sid>101724</if_sid>
+    <field name="win.eventdata.serviceName" type="pcre2">(?i)^MpKsl[0-9a-f]{8}$</field>
+    <field name="win.eventdata.serviceFileName" type="pcre2">(?i)^(?:\\\?\?\\)?C:\\ProgramData\\Microsoft\\Windows Defender\\Definition Updates\\\{[0-9A-F-]{36}\}\\MpKslDrv\.sys$</field>
+    <description>PRO-02 T-2 suppressed: Defender MpKsl driver service installed on $(win.system.computer)</description>
+    <options>no_full_log</options>
+    <group>l302_suppressed,pro02_tuned,</group>
+  </rule>
+
+  <!-- 109220 : new detection from the simulated incident SIM-2028-001 (gap G-1).
+       curl.exe ships with Windows. An upload with curl.exe from a workstation is rare in this client.
+       Shapes covered: -T / - -upload-file, - -data-binary @file, -d @file, -F name=@file.
+       FP sources: admin scripts, software installers, monitoring agents. Baseline before raising the level. -->
+  <rule id="109220" level="10">
+    <if_sid>61603, 61618, 100100</if_sid>
+    <field name="win.eventdata.image" type="pcre2">(?i)\\curl\.exe$</field>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)(?:\s(?:-T|--upload-file)\s+\S|\s(?:-d|--data|--data-binary|--data-raw)\s+"?@|\s(?:-F|--form)\s+"?[^\s=]+=@)</field>
+    <description>PRO-02 curl.exe file upload on $(win.system.computer) by $(win.eventdata.user) : $(win.eventdata.commandLine)</description>
+    <mitre>
+      <id>T1048.003</id>
+    </mitre>
+    <group>pro02_detection,exfiltration,</group>
+  </rule>
+
+  <!-- 109221 : same as 109220 but the destination is a literal IPv4 address instead of a name.
+       A literal IP in an upload URL is the stronger signal: no DNS record, no proxy category. -->
+  <rule id="109221" level="12">
+    <if_sid>109220</if_sid>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)https?://\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}(?::\d{1,5})?(?:/|\s|"|$)</field>
+    <description>PRO-02 curl.exe file upload to a literal IP on $(win.system.computer) by $(win.eventdata.user) : $(win.eventdata.commandLine)</description>
+    <mitre>
+      <id>T1048.003</id>
+    </mitre>
+    <group>pro02_detection,exfiltration,</group>
+  </rule>
+
+</group>
